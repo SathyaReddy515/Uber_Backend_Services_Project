@@ -1,0 +1,182 @@
+version: '3.8'
+
+services:
+
+  # ─────────────────────────────────────────
+  # REDIS — Driver Location Storage
+  # ─────────────────────────────────────────
+  redis:
+    image: redis:7.2
+    container_name: redis-geo
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    networks:
+      - rideshare-network
+
+  # ─────────────────────────────────────────
+  # MYSQL — Ride Data Storage
+  # ─────────────────────────────────────────
+  mysql:
+    image: mysql:8.0
+    container_name: mysql-rideshare
+    healthcheck:
+      test: [ "CMD","mysqladmin","ping","-h","localhost" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: ride_db
+      MYSQL_USER: rideshare
+      MYSQL_PASSWORD: rideshare123
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - rideshare-network
+
+  # ─────────────────────────────────────────
+  # ZOOKEEPER — Required by Kafka
+  # ─────────────────────────────────────────
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: zookeeper
+    restart: unless-stopped
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - rideshare-network
+
+  # ─────────────────────────────────────────
+  # KAFKA — Event Streaming
+  # ─────────────────────────────────────────
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: kafka
+    restart: unless-stopped
+    depends_on:
+      zookeeper:
+        condition: service_started
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+
+      # ZooKeeper Connection
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+
+      # Listener Configuration
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+
+      # Internal Docker Communication + Localhost Access
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+
+      # Internal Broker Listener
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      # Single Broker Setup
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+      # Auto Topic Creation
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+    networks:
+      - rideshare-network
+  # ─────────────────────────────────────────
+  # LOCATION SERVICE
+  # ─────────────────────────────────────────
+  location-service:
+    build:
+      context: ./location-service/location-service
+    container_name: location-service
+    restart: unless-stopped
+    depends_on:
+      - redis
+    ports:
+      - "8082:8082"
+
+    environment:
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+
+    networks:
+      - rideshare-network
+
+
+  # ─────────────────────────────────────────
+  # MATCHING SERVICE
+  # ─────────────────────────────────────────
+  matching-service:
+    build:
+      context: ./matching-service/matching-service
+    container_name: matching-service
+    restart: unless-stopped
+
+    depends_on:
+      kafka:
+        condition: service_started
+
+      location-service:
+        condition: service_started
+
+      redis:
+        condition: service_started
+
+    ports:
+      - "8084:8084"
+
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      LOCATION_SERVICE_URL: http://location-service:8082
+
+    networks:
+      - rideshare-network
+
+
+  # ─────────────────────────────────────────
+  # RIDE SERVICE
+  # ─────────────────────────────────────────
+  ride-service:
+    build:
+      context: ./ride-service/ride-service
+    container_name: ride-service
+    restart: unless-stopped
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+      kafka:
+        condition: service_started
+
+    ports:
+      - "8083:8083"
+
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/ride_db
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+
+    networks:
+      - rideshare-network
+# ─────────────────────────────────────────
+# VOLUMES
+# ─────────────────────────────────────────
+volumes:
+  mysql-data:
+
+# ─────────────────────────────────────────
+# NETWORKS
+# ─────────────────────────────────────────
+networks:
+  rideshare-network:
+    driver: bridge

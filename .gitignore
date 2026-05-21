@@ -1,0 +1,72 @@
+# =========================
+# JAVA / MAVEN
+# =========================
+target/
+*.jar
+*.war
+*.class
+
+# Maven Wrapper logs
+.mvn/wrapper/maven-wrapper.jar
+
+# =========================
+# INTELLIJ
+# =========================
+.idea/
+*.iml
+out/
+
+# =========================
+# OS FILES
+# =========================
+.DS_Store
+Thumbs.db
+
+# =========================
+# LOGS
+# =========================
+logs/
+*.log
+
+# =========================
+# ENV
+# =========================
+.env
+.env.*
+
+# =========================
+# SPRING
+# =========================
+application-local.yml
+application-local.properties
+
+# =========================
+# DOCKER
+# =========================
+docker-data/
+mysql-data/
+
+# Ignore generated compose overrides
+docker-compose.override.yml
+
+# =========================
+# BUILD
+# =========================
+build/
+.gradle/
+
+# =========================
+# TEMP
+# =========================
+tmp/
+temp/
+
+# =========================
+# VSCODE
+# =========================
+.vscode/
+
+# =========================
+# TEST REPORTS
+# =========================
+surefire-reports/

@@ -1,0 +1,74 @@
+package com.rideshare.rideservice.model;
+
+import jakarta.persistence.*;
+
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
+
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "rides")
+@Data
+@AllArgsConstructor
+@NoArgsConstructor
+public class Ride {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    private String id;
+
+    // Rider who requested the ride
+    @Column(nullable = false)
+    private String riderId;
+
+    // Driver who accepted the ride
+    // Keep null until matched
+
+    private String driverId;
+
+    // Pickup details
+    @Column(nullable = false)
+    private double pickupLatitude;
+
+    @Column(nullable = false)
+    private double pickupLongitude;
+
+    @Column(nullable = false)
+    private String pickupAddress;
+
+    // Drop details
+    @Column(nullable = false)
+    private double dropLatitude;
+
+    @Column(nullable = false)
+    private double dropLongitude;
+
+    @Column(nullable = false)
+    private String dropAddress;
+
+    // Ride lifecycle status
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private RideStatus status;
+
+    // Fare details
+    private double estimatedFare;
+
+    private double actualFare;
+
+    // Timestamps
+    @CreationTimestamp
+    private LocalDateTime createdAt;
+
+    @UpdateTimestamp
+    private LocalDateTime updatedAt;
+
+    private LocalDateTime startedAt;
+
+    private LocalDateTime completedAt;
+}
