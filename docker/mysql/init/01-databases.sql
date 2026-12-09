@@ -1,0 +1,8 @@
+CREATE DATABASE IF NOT EXISTS auth_db;
+CREATE DATABASE IF NOT EXISTS ride_db;
+CREATE DATABASE IF NOT EXISTS payment_db;
+
+GRANT ALL PRIVILEGES ON auth_db.* TO 'rideshare'@'%';
+GRANT ALL PRIVILEGES ON ride_db.* TO 'rideshare'@'%';
+GRANT ALL PRIVILEGES ON payment_db.* TO 'rideshare'@'%';
+FLUSH PRIVILEGES;

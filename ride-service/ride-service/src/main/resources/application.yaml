@@ -1,83 +1,81 @@
-# Application
+# ── Server ────────────────────────────────────────────────────────────────────
 server:
   port: 8083
 
-spring:
+jwt:
+  secret: ${JWT_SECRET}
 
+# ── Application ───────────────────────────────────────────────────────────────
+spring:
   application:
     name: ride-service
 
-
-  # MySQL
+  # ── MySQL ──────────────────────────────────────────────────────────────────
   datasource:
-
-    url: jdbc:mysql://mysql:3306/ride_db
-
-    username: root
-
-    password: root
-
+    url: jdbc:mysql://${MYSQL_HOST:mysql}:${MYSQL_PORT:3306}/${MYSQL_DB:ride_db}?useSSL=false&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USER:root}
+    password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
-
-  # JPA
   jpa:
-
     hibernate:
-      ddl-auto: update
-
-    show-sql: true
-
+      ddl-auto: validate
+    show-sql: false
     open-in-view: false
 
+  flyway:
+    table: flyway_ride_schema_history
+    baseline-on-migrate: true
+    baseline-version: 0
 
-  # Kafka
+  # ── Kafka ──────────────────────────────────────────────────────────────────
   kafka:
     bootstrap-servers: kafka:29092
-    # Producer
+
     producer:
-      key-serializer:
-        org.apache.kafka.common.serialization.StringSerializer
-      value-serializer:
-        org.springframework.kafka.support.serializer.JsonSerializer
-    # Consumer
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
     consumer:
-      group-id:
-        ride-service-group
-      auto-offset-reset:
-        earliest
-      key-deserializer:
-        org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer:
-        org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
-
-
+      group-id: ride-service-group
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       properties:
-        spring:
-          deserializer:
-            value:
-              delegate:
-                class:
-                  org.springframework.kafka.support.serializer.JsonDeserializer
-          json:
-            trusted:
-              packages: "*"
-            use:
-              type:
-                headers: false
-            value:
-              default:
-                type:
-                  com.rideshare.rideservice.event.RideMatchedEvent
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+        spring.json.trusted.packages: "*"
+        spring.json.use.type.headers: false
+        spring.json.value.default.type: com.rideshare.rideservice.event.RideMatchedEvent
 
-# Actuator
+    # T1.11: Dead Letter Queue — failed ride.matched events go to ride.matched.DLQ
+    listener:
+      ack-mode: record
+    retry:
+      topic:
+        enabled: true
+        attempts: 3
+        delay: 1000
+        multiplier: 2
+        max-delay: 10000
+        dlt-processing-strategy: always-retry-on-error
+
+# ── Actuator ──────────────────────────────────────────────────────────────────
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
 
+# ── Logging ───────────────────────────────────────────────────────────────────
 logging:
   level:
     org.hibernate: WARN
     org.apache.kafka: WARN
+    com.rideshare: INFO
+
+notifications:
+  sms:
+    enabled: ${SMS_ENABLED:false}
+    account-sid: ${TWILIO_ACCOUNT_SID:}
+    auth-token: ${TWILIO_AUTH_TOKEN:}
+    from: ${TWILIO_FROM:}

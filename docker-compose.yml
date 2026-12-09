@@ -1,10 +1,8 @@
-version: '3.8'
-
 services:
 
-  # ─────────────────────────────────────────
+  # ───────────────────────────────────────────────────────────────────────────
   # REDIS — Driver Location Storage
-  # ─────────────────────────────────────────
+  # ───────────────────────────────────────────────────────────────────────────
   redis:
     image: redis:7.2
     container_name: redis-geo
@@ -14,9 +12,9 @@ services:
     networks:
       - rideshare-network
 
-  # ─────────────────────────────────────────
-  # MYSQL — Ride Data Storage
-  # ─────────────────────────────────────────
+  # ───────────────────────────────────────────────────────────────────────────
+  # MYSQL — Core Data Storage
+  # ───────────────────────────────────────────────────────────────────────────
   mysql:
     image: mysql:8.0
     container_name: mysql-rideshare
@@ -27,20 +25,21 @@ services:
       retries: 10
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: root
-      MYSQL_DATABASE: ride_db
-      MYSQL_USER: rideshare
-      MYSQL_PASSWORD: rideshare123
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      MYSQL_DATABASE: auth_db
+      MYSQL_USER: ${MYSQL_USER:-rideshare}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
     ports:
-      - "3306:3306"
+      - "3307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
     networks:
       - rideshare-network
 
-  # ─────────────────────────────────────────
+  # ───────────────────────────────────────────────────────────────────────────
   # ZOOKEEPER — Required by Kafka
-  # ─────────────────────────────────────────
+  # ───────────────────────────────────────────────────────────────────────────
   zookeeper:
     image: confluentinc/cp-zookeeper:7.4.0
     container_name: zookeeper
@@ -53,9 +52,9 @@ services:
     networks:
       - rideshare-network
 
-  # ─────────────────────────────────────────
+  # ───────────────────────────────────────────────────────────────────────────
   # KAFKA — Event Streaming
-  # ─────────────────────────────────────────
+  # ───────────────────────────────────────────────────────────────────────────
   kafka:
     image: confluentinc/cp-kafka:7.4.0
     container_name: kafka
@@ -68,30 +67,47 @@ services:
       - "29092:29092"
     environment:
       KAFKA_BROKER_ID: 1
-
-      # ZooKeeper Connection
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-
-      # Listener Configuration
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
-
-      # Internal Docker Communication + Localhost Access
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
-
-      # Internal Broker Listener
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
-
-      # Single Broker Setup
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-
-      # Auto Topic Creation
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
-
     networks:
       - rideshare-network
-  # ─────────────────────────────────────────
-  # LOCATION SERVICE
-  # ─────────────────────────────────────────
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # AUTH SERVICE (Port: 8081)
+  # ───────────────────────────────────────────────────────────────────────────
+  auth-service:
+    build:
+      context: ./auth-service/auth-service
+    container_name: auth-service
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "8081:8081"
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DB: auth_db
+      MYSQL_USER: ${MYSQL_USER:-rideshare}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
+      DEMO_OTP_ENABLED: ${DEMO_OTP_ENABLED:-false}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    networks:
+      - rideshare-network
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # LOCATION SERVICE (Port: 8082)
+  # ───────────────────────────────────────────────────────────────────────────
   location-service:
     build:
       context: ./location-service/location-service
@@ -101,82 +117,96 @@ services:
       - redis
     ports:
       - "8082:8082"
-
     environment:
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
-
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
     networks:
       - rideshare-network
 
-
-  # ─────────────────────────────────────────
-  # MATCHING SERVICE
-  # ─────────────────────────────────────────
+  # ───────────────────────────────────────────────────────────────────────────
+  # MATCHING SERVICE (Port: 8084)
+  # ───────────────────────────────────────────────────────────────────────────
   matching-service:
     build:
       context: ./matching-service/matching-service
     container_name: matching-service
     restart: unless-stopped
-
     depends_on:
       kafka:
         condition: service_started
-
       location-service:
         condition: service_started
-
       redis:
         condition: service_started
-
     ports:
       - "8084:8084"
-
     environment:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       LOCATION_SERVICE_URL: http://location-service:8082
-
     networks:
       - rideshare-network
 
-
-  # ─────────────────────────────────────────
-  # RIDE SERVICE
-  # ─────────────────────────────────────────
+  # ───────────────────────────────────────────────────────────────────────────
+  # RIDE SERVICE (Port: 8083)
+  # ───────────────────────────────────────────────────────────────────────────
   ride-service:
     build:
       context: ./ride-service/ride-service
     container_name: ride-service
     restart: unless-stopped
-
     depends_on:
       mysql:
         condition: service_healthy
-
       kafka:
         condition: service_started
-
     ports:
       - "8083:8083"
-
     environment:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/ride_db
-      SPRING_DATASOURCE_USERNAME: root
-      SPRING_DATASOURCE_PASSWORD: root
-
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-rideshare}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      SMS_ENABLED: ${SMS_ENABLED:-false}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_FROM: ${TWILIO_FROM:-}
     networks:
       - rideshare-network
-# ─────────────────────────────────────────
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # PAYMENT SERVICE (Port: 8085)
+  # ───────────────────────────────────────────────────────────────────────────
+  payment-service:
+    build:
+      context: ./payment-service/payment-service
+    container_name: payment-service
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "8085:8085"
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DB: payment_db
+      MYSQL_USER: ${MYSQL_USER:-rideshare}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+    networks:
+      - rideshare-network
+
+# ─────────────────────────────────────────────────────────────────────────────
 # VOLUMES
-# ─────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
 volumes:
   mysql-data:
 
-# ─────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
 # NETWORKS
-# ─────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
 networks:
   rideshare-network:
     driver: bridge

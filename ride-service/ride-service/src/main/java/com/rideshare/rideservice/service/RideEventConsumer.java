@@ -25,22 +25,9 @@ public class RideEventConsumer {
     public void consumeRideMatchedEvent(
             RideMatchedEvent event
     ) {
-        try {
-            log.info(
-                    "Ride matched event received → Ride={} Driver={}",
-                    event.getRideId(),
-                    event.getDriverId()
-            );
-            rideService.updateRideWithDriver(
-                    event.getRideId(),
-                    event.getDriverId()
-            );
-            log.info(
-                    "Ride updated successfully"
-            );
-        }
-        catch(Exception ex) {
-            log.error("Error processing ride matched event", ex);
-        }
+        log.info("Ride matched event received: ride={} driver={}",
+                event.getRideId(), event.getDriverId());
+        rideService.updateRideWithDriver(event.getRideId(), event.getDriverId());
+        log.info("Ride updated successfully");
     }
 }

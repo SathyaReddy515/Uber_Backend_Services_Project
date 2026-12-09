@@ -18,6 +18,8 @@ public class RideResponse {
     // Rider details
     private String riderId;
 
+    private String riderPhone;
+
     // Driver details
     private String driverId;
 

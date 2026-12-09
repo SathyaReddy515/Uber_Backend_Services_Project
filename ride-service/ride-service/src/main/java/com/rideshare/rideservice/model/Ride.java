@@ -26,6 +26,8 @@ public class Ride {
     @Column(nullable = false)
     private String riderId;
 
+    private String riderPhone;
+
     // Driver who accepted the ride
     // Keep null until matched
 

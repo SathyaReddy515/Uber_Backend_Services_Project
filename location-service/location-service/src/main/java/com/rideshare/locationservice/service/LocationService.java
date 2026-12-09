@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 @Service
 @RequiredArgsConstructor
@@ -25,6 +26,8 @@ public class LocationService {
 
     // Redis key
     private static final String DRIVER_LOCATION_KEY = "drivers";
+    private static final String DRIVER_RESERVATION_PREFIX = "driver:reservation:";
+    private static final long RESERVATION_SECONDS = 30;
 
     /**
      * Update driver location in Redis
@@ -152,10 +155,32 @@ public class LocationService {
                 DRIVER_LOCATION_KEY,
                 driverId
         );
+        redisTemplate.delete(DRIVER_RESERVATION_PREFIX + driverId);
 
         log.info(
                 "Driver removed: {}",
                 driverId
         );
+    }
+
+    /**
+     * Atomically reserves a driver for a ride. Redis SETNX prevents two
+     * concurrent matching requests from selecting the same driver.
+     */
+    public boolean reserveDriver(String driverId, String rideId) {
+        Boolean reserved = redisTemplate.opsForValue().setIfAbsent(
+                DRIVER_RESERVATION_PREFIX + driverId,
+                rideId,
+                RESERVATION_SECONDS,
+                TimeUnit.SECONDS);
+        return Boolean.TRUE.equals(reserved);
+    }
+
+    public void releaseDriverReservation(String driverId, String rideId) {
+        String key = DRIVER_RESERVATION_PREFIX + driverId;
+        String reservation = redisTemplate.opsForValue().get(key);
+        if (rideId.equals(reservation)) {
+            redisTemplate.delete(key);
+        }
     }
 }

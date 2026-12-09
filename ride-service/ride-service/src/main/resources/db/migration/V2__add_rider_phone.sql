@@ -1,0 +1,1 @@
+ALTER TABLE rides ADD COLUMN rider_phone VARCHAR(30);
