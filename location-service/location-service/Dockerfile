@@ -3,9 +3,8 @@ FROM maven:3.9.9-eclipse-temurin-21 AS build
 WORKDIR /build
 ENV MAVEN_OPTS="-Xmx384m"
 COPY pom.xml .
-RUN mvn -B -q dependency:go-offline || true
 COPY src ./src
-RUN mvn -B -DskipTests package
+RUN mvn -B -DskipTests -Dmaven.resolver.transport=wagon -Dmaven.wagon.http.pool=false -Dmaven.wagon.http.retryHandler.count=5 -Daether.connector.basic.threads=2 package || (sleep 3 && mvn -B -U -DskipTests -Dmaven.resolver.transport=wagon -Dmaven.wagon.http.pool=false -Dmaven.wagon.http.retryHandler.count=5 -Daether.connector.basic.threads=2 package)
 
 FROM eclipse-temurin:21-jre
 

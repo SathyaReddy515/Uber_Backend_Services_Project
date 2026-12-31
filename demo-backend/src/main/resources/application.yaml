@@ -1,0 +1,32 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: rideflow-demo-backend
+
+  datasource:
+    url: jdbc:h2:mem:rideflow;DB_CLOSE_DELAY=-1;MODE=MySQL
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    open-in-view: false
+
+jwt:
+  secret: ${JWT_SECRET:VGhpc0lzQVN0cm9uZ0Jhc2U2NFNlY3JldEtleUZvclJpZGVGbG93}
+  expiration-ms: 86400000
+
+app:
+  cors:
+    allowed-origins: ${ALLOWED_ORIGINS:http://localhost:5173,https://*.vercel.app}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

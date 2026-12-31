@@ -1,66 +1,48 @@
-# RideFlow Free Deployment Guide (Vercel + Render Free Tier)
+# RideFlow Simple Free Deployment Guide (1 Render Service + Vercel)
 
-This project is pre-configured to deploy 100% free:
-- **Frontend:** Vercel (`frontend/`, React + Vite + Leaflet)
-- **Backend (5 Microservices):** Render Free Tier via [`render.yaml`](./render.yaml) (Docker, `$PORT` binding, 512 MB RAM JVM tuning)
-- **Managed Free Backing Stores:**
-  - **MySQL:** [TiDB Cloud Serverless](https://tidbcloud.com/) or [Aiven Free MySQL](https://aiven.io/)
-  - **Redis:** [Upstash Redis](https://upstash.com/) (Free tier, TLS enabled)
-  - **Kafka:** [Upstash Kafka](https://upstash.com/) or [Aiven / Redpanda Serverless](https://redpanda.com/)
+No external databases or brokers needed — **zero TiDB, zero Upstash, zero Redpanda, zero local Docker**.
 
----
+- **Backend (`demo-backend/`):** 1 Spring Boot 3.5 service on **Render Free Tier** (embedded H2 + in-memory Geo + SSE + JWT)
+- **Frontend (`frontend/`):** React + Vite + Leaflet on **Vercel**
 
-## Step 1: Provision Free Backing Stores
-
-1. **MySQL (TiDB Cloud Serverless / Aiven Free):**
-   - Create a database (e.g., `rideflow` or `defaultdb`).
-   - Copy the JDBC URL, username, and password:
-     `jdbc:mysql://<HOST>:<PORT>/<DB>?useSSL=true&allowPublicKeyRetrieval=true`
-   - *Note:* Flyway in `auth-service`, `ride-service`, and `payment-service` uses separate history tables (`flyway_auth_schema_history`, `flyway_ride_schema_history`, `flyway_payment_schema_history`), so all 3 services can safely share one free MySQL database.
-
-2. **Redis (Upstash Free):**
-   - Copy the **Endpoint** (`REDIS_HOST`), **Port** (`6379`), and **Password** (`REDIS_PASSWORD`). Keep `REDIS_SSL=true`.
-
-3. **Kafka (Upstash / Confluent / Aiven Free):**
-   - Create topics `ride.requested`, `ride.matched`, `ride.requested.DLQ`, `ride.matched.DLQ` (or enable auto-create).
-   - Copy `SPRING_KAFKA_BOOTSTRAP_SERVERS` and SASL JAAS config string.
+*(The full 5-microservice + MySQL + Redis + Kafka architecture remains in the repository and [`docker-compose.yml`](./docker-compose.yml) for local/architecture review.)*
 
 ---
 
-## Step 2: Deploy Frontend on Vercel
+## Step 1: Push to GitHub
 
-1. Push this repository to GitHub (make sure `.env` files are NOT committed — `.gitignore` ignores them).
-2. In **Vercel** → **Add New Project** → import your GitHub repo.
-3. Set **Root Directory** to `frontend`.
-4. Framework Preset is auto-detected as **Vite** (`npm run build` → `dist`).
-5. Click **Deploy** first to get your live Vercel URL (e.g., `https://rideflow-app.vercel.app`). You will add the `VITE_*_URL` env vars right after Step 3.
-
----
-
-## Step 3: Deploy Backend on Render Free Tier
-
-1. In **Render Dashboard** → **New** → **Blueprint** → select your GitHub repo (Render reads [`render.yaml`](./render.yaml)).
-2. Enter the environment variables prompted by Render:
-   - **`ALLOWED_ORIGINS`**: `https://your-vercel-app.vercel.app,http://localhost:5173`
-   - **`JWT_SECRET`** (MUST be identical across `rideflow-auth`, `rideflow-ride`, `rideflow-payment`):
-     e.g. `VGhpc0lzQVN0cm9uZ0Jhc2U2NFNlY3JldEtleUZvclJpZGVGbG93` (any 32+ byte Base64 string)
-   - **`SPRING_DATASOURCE_URL`**, **`MYSQL_USER`**, **`MYSQL_PASSWORD`** (on `auth`, `ride`, `payment`)
-   - **`REDIS_HOST`** / **`SPRING_DATA_REDIS_HOST`**, **`REDIS_PASSWORD`** (on `auth` and `location`)
-   - **`SPRING_KAFKA_BOOTSTRAP_SERVERS`**, **`SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG`** (on `ride` and `matching`)
-   - **`LOCATION_SERVICE_URL`**: paste your deployed `rideflow-location` URL (e.g. `https://rideflow-location.onrender.com`) on `rideflow-matching`.
-
-> **Render Free Tier Note:** Free instances spin down after 15 minutes of inactivity and take ~30–50s for the first cold-start request.
+```powershell
+git add .
+git commit -m "Add lightweight all-in-one demo backend for Render + Vercel"
+git push origin main
+```
 
 ---
 
-## Step 4: Connect Vercel to Render
+## Step 2: Deploy Backend on Render Free Tier (1 Click, Zero Env Setup)
 
-1. In **Vercel Project Settings** → **Environment Variables**, add:
-   - `VITE_AUTH_URL=https://rideflow-auth.onrender.com`
-   - `VITE_LOCATION_URL=https://rideflow-location.onrender.com`
-   - `VITE_RIDE_URL=https://rideflow-ride.onrender.com`
-   - `VITE_MATCHING_URL=https://rideflow-matching.onrender.com`
-   - `VITE_PAYMENT_URL=https://rideflow-payment.onrender.com`
-2. Trigger **Redeploy** in Vercel so Vite bakes in the live backend URLs.
+1. Go to **[dashboard.render.com](https://dashboard.render.com)** → **New + → Blueprint**.
+2. Select **`SathyaReddy515/Uber_Backend_Services_Project`** (`main`).
+3. Render automatically reads [`render.yaml`](./render.yaml) and configures **`rideflow-demo`** (free plan, `ALLOWED_ORIGINS` already allows `https://*.vercel.app`, `JWT_SECRET` auto-generated).
+4. Click **Apply** and wait ~2 minutes for `https://rideflow-demo.onrender.com/actuator/health` to return `{"status":"UP"}`.
 
-> Even if backend services are asleep or offline, the frontend automatically provides Demo Fast Pass (Rider / Captain / Admin) and fallback simulation so UI demos never break.
+---
+
+## Step 3: Deploy Frontend on Vercel (1 Env Variable)
+
+1. Go to **[vercel.com](https://vercel.com)** → **Add New… → Project**.
+2. Import **`SathyaReddy515/Uber_Backend_Services_Project`**.
+3. Set **Root Directory** to **`frontend`**.
+4. Expand **Environment Variables** and add **one variable**:
+   ```env
+   VITE_API_URL=https://rideflow-demo.onrender.com
+   ```
+   *(Replace with your exact Render URL if Render adds a suffix.)*
+5. Click **Deploy**.
+
+---
+
+## Step 4: Verify Live App
+1. Open your Vercel URL → click **Sign in**.
+2. Sign in with any 10-digit mobile + OTP **`123456`** (hits live `rideflow-demo` on Render and stores user in H2 + returns a real JWT) or use **1-Click Demo Fast Pass**.
+3. Switch between **Rider View**, **Captain View**, and **Admin Ops** (`/actuator/health` pings the live Render service!).

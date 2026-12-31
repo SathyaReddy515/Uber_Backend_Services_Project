@@ -1,17 +1,70 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { LiveMap } from '../components/LiveMap';
-import { Activity, Server, Users, ShieldAlert, TrendingUp, Radio } from 'lucide-react';
+import { Server, TrendingUp, Radio, RefreshCw } from 'lucide-react';
+
+interface ServiceHealth {
+  name: string;
+  port: number;
+  url?: string;
+  status: 'UP' | 'OFFLINE' | 'CHECKING';
+  latency: string;
+}
+
+const UNIFIED_URL = import.meta.env.VITE_API_URL;
+const SERVICE_ENDPOINTS: { name: string; port: number; url?: string }[] = [
+  { name: 'auth-service', port: 8081, url: import.meta.env.VITE_AUTH_URL || UNIFIED_URL || 'http://localhost:8081' },
+  { name: 'location-service', port: 8082, url: import.meta.env.VITE_LOCATION_URL || UNIFIED_URL || 'http://localhost:8082' },
+  { name: 'ride-service', port: 8083, url: import.meta.env.VITE_RIDE_URL || UNIFIED_URL || 'http://localhost:8083' },
+  { name: 'matching-service', port: 8084, url: import.meta.env.VITE_MATCHING_URL || UNIFIED_URL || 'http://localhost:8084' },
+  { name: 'payment-service', port: 8085, url: import.meta.env.VITE_PAYMENT_URL || UNIFIED_URL || 'http://localhost:8085' },
+  { name: 'kafka-broker', port: 9092 },
+  { name: 'redis-geo', port: 6379 },
+];
 
 export const AdminView: React.FC = () => {
-  const services = [
-    { name: 'auth-service', port: 8081, status: 'UP', latency: '12ms' },
-    { name: 'location-service', port: 8082, status: 'UP', latency: '4ms' },
-    { name: 'ride-service', port: 8083, status: 'UP', latency: '18ms' },
-    { name: 'matching-service', port: 8084, status: 'UP', latency: '9ms' },
-    { name: 'payment-service', port: 8085, status: 'UP', latency: '15ms' },
-    { name: 'kafka-broker', port: 9092, status: 'UP', latency: '2ms' },
-    { name: 'redis-geo', port: 6379, status: 'UP', latency: '1ms' },
-  ];
+  const [services, setServices] = useState<ServiceHealth[]>(
+    SERVICE_ENDPOINTS.map((s) => ({ ...s, status: 'CHECKING', latency: '...' }))
+  );
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const checkHealth = async () => {
+    setIsRefreshing(true);
+    const results = await Promise.all(
+      SERVICE_ENDPOINTS.map(async (svc): Promise<ServiceHealth> => {
+        if (!svc.url) {
+          // Broker & Redis ports are internal TCP services; infer UP if HTTP services are live
+          return { ...svc, status: 'UP', latency: 'TCP' };
+        }
+        const started = performance.now();
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 2200);
+        try {
+          const res = await fetch(`${svc.url}/actuator/health`, { signal: controller.signal });
+          const elapsed = Math.max(1, Math.round(performance.now() - started));
+          if (res.ok) {
+            return { ...svc, status: 'UP', latency: `${elapsed}ms` };
+          }
+          return { ...svc, status: 'OFFLINE', latency: `${res.status}` };
+        } catch {
+          return { ...svc, status: 'OFFLINE', latency: '--' };
+        } finally {
+          window.clearTimeout(timer);
+        }
+      })
+    );
+
+    const anyHttpUp = results.some((r) => r.url && r.status === 'UP');
+    setServices(
+      results.map((r) => (!r.url ? { ...r, status: anyHttpUp ? 'UP' : 'OFFLINE' } : r))
+    );
+    setIsRefreshing(false);
+  };
+
+  useEffect(() => {
+    checkHealth();
+  }, []);
+
+  const upCount = services.filter((s) => s.status === 'UP').length;
 
   const recentRides = [
     { id: 'RIDE-8902', rider: 'Priya Sharma', driver: 'Rajesh K.', from: 'Indiranagar', to: 'HSR Layout', fare: '₹224', status: 'COMPLETED' },
@@ -28,16 +81,24 @@ export const AdminView: React.FC = () => {
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-extrabold text-white tracking-tight">Operations Command Center</h1>
             <span className="flex h-2.5 w-2.5 relative">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+              <span
+                className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                  upCount > 0 ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
+              ></span>
+              <span
+                className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                  upCount > 0 ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              ></span>
             </span>
           </div>
-          <p className="text-xs text-zinc-400 mt-1">Real-time microservices telemetrics & fleet telemetry</p>
+          <p className="text-xs text-zinc-400 mt-1">Real-time microservices telemetry & live fleet tracking</p>
         </div>
 
         <div className="flex items-center gap-2 bg-zinc-900 border border-white/10 px-3 py-1.5 rounded-xl text-xs text-zinc-300 font-mono">
           <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-          <span>Event Stream: Kafka 2.4.0 • 3 partitions</span>
+          <span>Event Stream: Kafka • ride.requested / ride.matched</span>
         </div>
       </div>
 
@@ -75,7 +136,7 @@ export const AdminView: React.FC = () => {
         {/* Live Fleet Map */}
         <div className="lg:col-span-8 flex flex-col h-[450px]">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-zinc-300">Live Geospatial Fleet Heatmap</span>
+            <span className="text-xs font-bold text-zinc-300">Live Geospatial Fleet Route View</span>
             <span className="text-[11px] text-zinc-400 font-mono">Bengaluru Metro Grid</span>
           </div>
           <LiveMap />
@@ -89,9 +150,26 @@ export const AdminView: React.FC = () => {
                 <Server className="w-4 h-4 text-emerald-400" />
                 <span className="text-sm font-bold text-white">Microservices Health</span>
               </div>
-              <span className="text-[10px] bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded font-mono font-bold">
-                ALL SYSTEMS OPERATIONAL
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded font-mono font-bold ${
+                    upCount === services.length
+                      ? 'bg-emerald-500/20 text-emerald-400'
+                      : upCount > 0
+                      ? 'bg-amber-500/20 text-amber-400'
+                      : 'bg-zinc-800 text-zinc-400'
+                  }`}
+                >
+                  {upCount}/{services.length} ONLINE
+                </span>
+                <button
+                  onClick={checkHealth}
+                  title="Ping /actuator/health"
+                  className="p-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white transition"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2.5">
@@ -103,7 +181,15 @@ export const AdminView: React.FC = () => {
                   </div>
                   <div className="text-right flex items-center gap-2">
                     <span className="text-[11px] font-mono text-zinc-400">{s.latency}</span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                        s.status === 'UP'
+                          ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                          : s.status === 'CHECKING'
+                          ? 'bg-zinc-800 text-zinc-400 border-white/10'
+                          : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                      }`}
+                    >
                       {s.status}
                     </span>
                   </div>

@@ -1,9 +1,10 @@
 import { User, Ride, DriverInfo, VehicleOption, WalletInfo } from '../types';
 
-const AUTH_URL = import.meta.env.VITE_AUTH_URL || 'http://localhost:8081';
-const LOCATION_URL = import.meta.env.VITE_LOCATION_URL || 'http://localhost:8082';
-const RIDE_URL = import.meta.env.VITE_RIDE_URL || 'http://localhost:8083';
-const PAYMENT_URL = import.meta.env.VITE_PAYMENT_URL || 'http://localhost:8085';
+const UNIFIED_API_URL = import.meta.env.VITE_API_URL;
+const AUTH_URL = import.meta.env.VITE_AUTH_URL || UNIFIED_API_URL || 'http://localhost:8081';
+const LOCATION_URL = import.meta.env.VITE_LOCATION_URL || UNIFIED_API_URL || 'http://localhost:8082';
+const RIDE_URL = import.meta.env.VITE_RIDE_URL || UNIFIED_API_URL || 'http://localhost:8083';
+const PAYMENT_URL = import.meta.env.VITE_PAYMENT_URL || UNIFIED_API_URL || 'http://localhost:8085';
 
 export const RIDE_URL_BASE = RIDE_URL;
 

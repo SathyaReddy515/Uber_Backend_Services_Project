@@ -143,12 +143,12 @@ Open **`http://localhost:5173`** and click **Sign in** → choose **Rider / Capt
 
 ## ☁️ Production / Free-Tier Cloud Deployment
 
-Pre-configured for zero-cost cloud hosting via **[`render.yaml`](./render.yaml)** and **[`frontend/vercel.json`](./frontend/vercel.json)**:
-- **Frontend:** **Vercel** (`frontend/` root directory, Vite build `dist/`, SPA rewrite rules).
-- **Backend:** **Render Free Tier** (Docker Blueprint deploying all 5 services with dynamic `$PORT` binding, `/actuator/health` checks, and `300m` heap tuning for 512 MB containers).
-- **Managed Backing Stores:** **TiDB Cloud / Aiven** (MySQL), **Upstash** (TLS Redis), and **Redpanda / Upstash** (SASL_SSL Kafka).
+Pre-configured for zero-cost, zero-external-database cloud hosting via **[`render.yaml`](./render.yaml)** and **[`frontend/vercel.json`](./frontend/vercel.json)**:
+- **Frontend:** **Vercel** (`frontend/` root directory, single `VITE_API_URL` env var, SPA routing).
+- **Live Demo Backend:** **Render Free Tier** ([`demo-backend/`](./demo-backend)) — 1 lightweight Spring Boot 3.5 Docker service (embedded H2 + in-memory Geo + SSE + JWT, `256m` heap cap for 512 MB containers, `/actuator/health` check) requiring **no external DB/Redis/Kafka accounts**.
+- **Full Distributed Stack:** [`docker-compose.yml`](./docker-compose.yml) runs all 5 Spring Boot microservices with MySQL, Redis, Zookeeper, and Kafka for full local/VM deployment.
 
-See **[`DEPLOYMENT.md`](./DEPLOYMENT.md)** for full step-by-step cloud setup instructions.
+See **[`DEPLOYMENT.md`](./DEPLOYMENT.md)** for full 3-step cloud deployment instructions.
 
 ---
 
