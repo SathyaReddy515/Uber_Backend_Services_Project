@@ -51,10 +51,12 @@ mysql-data/
 docker-compose.override.yml
 
 # =========================
-# BUILD
+# BUILD & FRONTEND
 # =========================
 build/
 .gradle/
+node_modules/
+dist/
 
 # =========================
 # TEMP
