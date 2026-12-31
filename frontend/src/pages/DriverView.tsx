@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useRide } from '../context/RideContext';
 import { LiveMap } from '../components/LiveMap';
-import { Power, Navigation, Phone, CheckCircle2, Shield, DollarSign, Award, Bell } from 'lucide-react';
+import { Power, Navigation, Bell, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 export const DriverView: React.FC = () => {
   const {
@@ -12,6 +12,10 @@ export const DriverView: React.FC = () => {
     driverCompleteRide,
     estimatedFare,
     distanceKm,
+    ridePin,
+    captainEarnings,
+    captainCompletedTrips,
+    lastCaptainPayout,
     pickup,
     drop,
   } = useRide();
@@ -20,9 +24,9 @@ export const DriverView: React.FC = () => {
   const [incomingRequest, setIncomingRequest] = useState<boolean>(false);
   const [countdown, setCountdown] = useState(15);
   const [otpInput, setOtpInput] = useState('');
-  const [showOtpInput, setShowOtpInput] = useState(false);
+  const [pinError, setPinError] = useState('');
 
-  // If a ride is requested and driver is online, simulate incoming ride popup
+  // If a ride is requested and driver is online, show incoming ride popup
   useEffect(() => {
     if (activeRide?.status === 'MATCHING' && isOnline) {
       setIncomingRequest(true);
@@ -45,21 +49,37 @@ export const DriverView: React.FC = () => {
     return () => clearInterval(interval);
   }, [incomingRequest]);
 
+  // Reset PIN error when ride transitions
+  useEffect(() => {
+    setPinError('');
+    if (!activeRide || activeRide.status === 'ACCEPTED') {
+      setOtpInput('');
+    }
+  }, [activeRide?.status]);
+
+  const handleVerifyPinAndStart = async () => {
+    setPinError('');
+    const result = await driverStartRide(otpInput);
+    if (!result.ok) {
+      setPinError(result.error || `Incorrect PIN. Ask rider for ${ridePin}.`);
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[calc(100vh-140px)]">
         {/* Driver Control Panel */}
         <div className="lg:col-span-5 flex flex-col gap-4">
           {/* Driver Status Card */}
-          <div className="bg-zinc-950 border border-white/10 rounded-2xl p-5 shadow-2xl flex items-center justify-between">
+          <div className="bg-zinc-950 border border-white/15 rounded-2xl p-5 shadow-2xl flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl bg-zinc-900 border border-white/10 flex items-center justify-center text-2xl font-bold">
+              <div className="w-12 h-12 rounded-xl bg-black border border-orange-500/40 flex items-center justify-center text-2xl font-bold">
                 🚕
               </div>
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="font-bold text-white text-base">Rajesh Kumar</h3>
-                  <span className="text-[10px] bg-emerald-500/20 text-emerald-400 font-bold px-1.5 py-0.5 rounded border border-emerald-500/30">
+                  <span className="text-[10px] bg-orange-500 text-white font-bold px-2 py-0.5 rounded-full">
                     CAPTAIN
                   </span>
                 </div>
@@ -72,8 +92,8 @@ export const DriverView: React.FC = () => {
               onClick={() => setIsOnline(!isOnline)}
               className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs transition-all ${
                 isOnline
-                  ? 'bg-emerald-500 text-black shadow-lg shadow-emerald-500/20'
-                  : 'bg-zinc-800 text-zinc-400 hover:text-white'
+                  ? 'bg-orange-500 hover:bg-orange-600 text-white shadow-lg shadow-orange-500/25'
+                  : 'bg-white text-black hover:bg-zinc-200'
               }`}
             >
               <Power className="w-4 h-4" />
@@ -83,45 +103,61 @@ export const DriverView: React.FC = () => {
 
           {/* Daily Stats Overview */}
           <div className="grid grid-cols-3 gap-3">
-            <div className="p-3.5 rounded-2xl bg-zinc-950 border border-white/10 text-center">
+            <div className="p-3.5 rounded-2xl bg-zinc-950 border border-white/15 text-center">
               <span className="text-[11px] text-zinc-400 block mb-1">Today's Earnings</span>
-              <span className="text-lg font-extrabold text-emerald-400 font-mono">₹1,420</span>
+              <span className="text-lg font-extrabold text-orange-400 font-mono">
+                ₹{captainEarnings.toLocaleString('en-IN')}
+              </span>
             </div>
-            <div className="p-3.5 rounded-2xl bg-zinc-950 border border-white/10 text-center">
+            <div className="p-3.5 rounded-2xl bg-zinc-950 border border-white/15 text-center">
               <span className="text-[11px] text-zinc-400 block mb-1">Completed Trips</span>
-              <span className="text-lg font-extrabold text-white font-mono">8</span>
+              <span className="text-lg font-extrabold text-white font-mono">{captainCompletedTrips}</span>
             </div>
-            <div className="p-3.5 rounded-2xl bg-zinc-950 border border-white/10 text-center">
+            <div className="p-3.5 rounded-2xl bg-zinc-950 border border-white/15 text-center">
               <span className="text-[11px] text-zinc-400 block mb-1">Rating</span>
-              <span className="text-lg font-extrabold text-amber-400 font-mono">⭐ 4.88</span>
+              <span className="text-lg font-extrabold text-orange-400 font-mono">★ 4.88</span>
             </div>
           </div>
 
-          {/* Incoming Ride Alert Modal / Card */}
+          {/* Latest Settlement Credit Notification */}
+          {lastCaptainPayout !== null && (
+            <div className="p-3.5 rounded-2xl bg-white text-black flex items-center justify-between shadow-lg">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-5 h-5 text-orange-500 shrink-0" />
+                <div>
+                  <span className="text-xs font-extrabold block">Latest Ride Payout Credited (80%)</span>
+                  <span className="text-[11px] text-zinc-600">Updated live after rider payment</span>
+                </div>
+              </div>
+              <span className="text-base font-black font-mono text-orange-600">+₹{lastCaptainPayout}</span>
+            </div>
+          )}
+
+          {/* Incoming Ride Alert Card */}
           {incomingRequest && (
-            <div className="bg-gradient-to-b from-zinc-900 to-zinc-950 border-2 border-emerald-500/60 rounded-2xl p-6 shadow-2xl animate-bounce-subtle space-y-4">
+            <div className="bg-zinc-950 border-2 border-orange-500 rounded-2xl p-6 shadow-2xl space-y-4">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
-                  <Bell className="w-5 h-5 animate-spin" />
+                <div className="flex items-center gap-2 text-orange-400 font-bold text-sm">
+                  <Bell className="w-5 h-5 animate-bounce" />
                   <span>NEW RIDE REQUEST!</span>
                 </div>
-                <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-400 font-mono font-bold flex items-center justify-center text-xs">
+                <div className="w-8 h-8 rounded-full bg-orange-500 text-white font-mono font-bold flex items-center justify-center text-xs">
                   {countdown}s
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-black/60 border border-white/10 space-y-2 text-xs">
+              <div className="p-3.5 rounded-xl bg-black border border-white/10 space-y-2 text-xs">
                 <div>
-                  <span className="text-zinc-400 block text-[10px]">PICKUP (1.2 km away)</span>
+                  <span className="text-zinc-400 block text-[10px]">PICKUP</span>
                   <span className="text-white font-semibold text-sm">{pickup.address}</span>
                 </div>
-                <div className="pt-2 border-t border-white/5">
+                <div className="pt-2 border-t border-white/10">
                   <span className="text-zinc-400 block text-[10px]">DROP DESTINATION</span>
                   <span className="text-white font-semibold text-sm">{drop.address}</span>
                 </div>
-                <div className="pt-2 border-t border-white/5 flex justify-between items-center">
+                <div className="pt-2 border-t border-white/10 flex justify-between items-center">
                   <span className="text-zinc-400">Est. Net Earning (80%):</span>
-                  <span className="text-base font-extrabold text-emerald-400 font-mono">
+                  <span className="text-base font-extrabold text-orange-400 font-mono">
                     ₹{Math.round(estimatedFare * 0.8)}
                   </span>
                 </div>
@@ -130,7 +166,7 @@ export const DriverView: React.FC = () => {
               <div className="flex gap-2">
                 <button
                   onClick={() => setIncomingRequest(false)}
-                  className="w-1/3 py-3 rounded-xl bg-zinc-800 text-zinc-300 font-bold text-xs"
+                  className="w-1/3 py-3 rounded-xl bg-white text-black font-bold text-xs hover:bg-zinc-200"
                 >
                   Decline
                 </button>
@@ -139,7 +175,7 @@ export const DriverView: React.FC = () => {
                     driverAcceptRide();
                     setIncomingRequest(false);
                   }}
-                  className="w-2/3 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs shadow-lg shadow-emerald-500/20 transition-all active:scale-95"
+                  className="w-2/3 py-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-xs shadow-lg shadow-orange-500/25 transition-all active:scale-95"
                 >
                   ACCEPT TRIP (₹{Math.round(estimatedFare * 0.8)})
                 </button>
@@ -148,74 +184,99 @@ export const DriverView: React.FC = () => {
           )}
 
           {/* Active Ride Controls for Driver */}
-          {activeRide && (activeRide.status === 'ACCEPTED' || activeRide.status === 'DRIVER_ARRIVING' || activeRide.status === 'RIDE_STARTED') && (
-            <div className="bg-zinc-950 border border-white/10 rounded-2xl p-5 shadow-2xl space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-white/10">
-                <div className="flex items-center gap-2">
-                  <Navigation className="w-5 h-5 text-emerald-400" />
-                  <span className="text-sm font-bold text-white">
-                    {activeRide.status === 'RIDE_STARTED' ? 'Heading to Dropoff' : 'En Route to Pickup'}
+          {activeRide &&
+            (activeRide.status === 'ACCEPTED' ||
+              activeRide.status === 'DRIVER_ARRIVING' ||
+              activeRide.status === 'RIDE_STARTED') && (
+              <div className="bg-zinc-950 border border-white/15 rounded-2xl p-5 shadow-2xl space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-white/10">
+                  <div className="flex items-center gap-2">
+                    <Navigation className="w-5 h-5 text-orange-500" />
+                    <span className="text-sm font-bold text-white">
+                      {activeRide.status === 'RIDE_STARTED' ? 'Heading to Dropoff' : 'En Route to Pickup'}
+                    </span>
+                  </div>
+                  <span className="text-xs font-mono text-white bg-orange-500 px-2.5 py-0.5 rounded-full font-bold">
+                    {activeRide.status}
                   </span>
                 </div>
-                <span className="text-xs font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded font-bold">
-                  {activeRide.status}
-                </span>
-              </div>
 
-              <div className="p-3 rounded-xl bg-zinc-900 border border-white/5 text-xs text-zinc-300 space-y-1.5">
-                <p>
-                  Target: <strong>{activeRide.status === 'RIDE_STARTED' ? drop.address : pickup.address}</strong>
-                </p>
-                <p className="text-zinc-400">Rider: Sathya G. • +91 98765 00000</p>
-              </div>
-
-              {/* Status Action Buttons */}
-              {activeRide.status === 'ACCEPTED' && (
-                <button
-                  onClick={driverArriveAtPickup}
-                  className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-sm shadow-lg transition-all"
-                >
-                  I've Arrived at Pickup Point
-                </button>
-              )}
-
-              {activeRide.status === 'DRIVER_ARRIVING' && (
-                <div className="space-y-3">
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      placeholder="Enter 4-digit Ride PIN (4289)"
-                      value={otpInput}
-                      onChange={(e) => setOtpInput(e.target.value)}
-                      className="w-2/3 bg-zinc-900 border border-white/10 rounded-xl px-3 py-2.5 text-center text-sm font-mono text-white focus:outline-none focus:border-emerald-500"
-                    />
-                    <button
-                      onClick={driverStartRide}
-                      className="w-1/3 py-2.5 rounded-xl bg-emerald-500 text-black font-extrabold text-xs"
-                    >
-                      Start Trip
-                    </button>
-                  </div>
+                <div className="p-3 rounded-xl bg-zinc-900 border border-white/10 text-xs text-zinc-300 space-y-1.5">
+                  <p>
+                    Target: <strong className="text-white">{activeRide.status === 'RIDE_STARTED' ? drop.address : pickup.address}</strong>
+                  </p>
+                  <p className="text-zinc-400">
+                    Distance: {distanceKm} km • Net Earning (80%):{' '}
+                    <strong className="text-orange-400 font-mono">₹{Math.round(estimatedFare * 0.8)}</strong>
+                  </p>
                 </div>
-              )}
 
-              {activeRide.status === 'RIDE_STARTED' && (
-                <button
-                  onClick={driverCompleteRide}
-                  className="w-full py-3.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-extrabold text-sm shadow-xl transition-all"
-                >
-                  Complete Trip & Collect Payment
-                </button>
-              )}
-            </div>
-          )}
+                {/* Step 1: Mark Arrived */}
+                {activeRide.status === 'ACCEPTED' && (
+                  <button
+                    onClick={driverArriveAtPickup}
+                    className="w-full py-3.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-sm shadow-lg shadow-orange-500/25 transition-all"
+                  >
+                    I've Arrived at Pickup Point
+                  </button>
+                )}
+
+                {/* Step 2: Strict 4-Digit PIN Verification */}
+                {activeRide.status === 'DRIVER_ARRIVING' && (
+                  <div className="space-y-2.5">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block">
+                      Verify Rider 4-Digit PIN (Rider PIN: {ridePin})
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        maxLength={4}
+                        placeholder="Enter PIN (4289)"
+                        value={otpInput}
+                        onChange={(e) => {
+                          setOtpInput(e.target.value.replace(/\D/g, ''));
+                          if (pinError) setPinError('');
+                        }}
+                        className={`w-2/3 bg-black border rounded-xl px-3 py-2.5 text-center text-sm font-mono text-white focus:outline-none ${
+                          pinError
+                            ? 'border-red-500 ring-2 ring-red-500/20'
+                            : 'border-white/20 focus:border-orange-500'
+                        }`}
+                      />
+                      <button
+                        onClick={handleVerifyPinAndStart}
+                        className="w-1/3 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-xs shadow transition"
+                      >
+                        Start Trip
+                      </button>
+                    </div>
+                    {pinError && (
+                      <div className="flex items-center gap-1.5 text-xs text-red-400 font-semibold">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>{pinError}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Step 3: Complete Trip */}
+                {activeRide.status === 'RIDE_STARTED' && (
+                  <button
+                    onClick={driverCompleteRide}
+                    className="w-full py-3.5 rounded-xl bg-white hover:bg-orange-500 hover:text-white text-black font-extrabold text-sm shadow-xl transition-all"
+                  >
+                    Complete Trip & Request Payment
+                  </button>
+                )}
+              </div>
+            )}
 
           {/* Idle Driver Guide */}
           {!activeRide && !incomingRequest && (
-            <div className="p-4 rounded-2xl bg-zinc-900/50 border border-white/5 text-xs text-zinc-400 space-y-2">
-              <span className="text-white font-bold block">💡 Captain Demand Insights</span>
+            <div className="p-4 rounded-2xl bg-zinc-950 border border-white/15 text-xs text-zinc-400 space-y-2">
+              <span className="text-orange-400 font-bold block">💡 Captain Demand Insights</span>
               <p>
-                High passenger request density detected around <strong>Koramangala Sony Signal</strong> (+22% ride requests). Stay within 1.5km to maximize matching probability.
+                High passenger request density detected around <strong className="text-white">Koramangala Sony Signal</strong>. Switch to <strong className="text-white">Rider View</strong> to book a ride, then return here to verify PIN <strong className="text-orange-400">{ridePin}</strong> and complete it.
               </p>
             </div>
           )}

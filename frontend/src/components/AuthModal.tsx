@@ -69,34 +69,34 @@ export const AuthModal: React.FC = () => {
     setIsLoading(true);
     const success = await loginWithOtp(phone, otp, selectedRole, name);
     setIsLoading(false);
-    if (!success) setError('Invalid OTP. Use 123456 in demo mode or check auth-service.');
+    if (!success) setError('Invalid OTP. Use 123456 in demo mode or check backend.');
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-md rounded-3xl bg-white p-7 text-slate-950 shadow-2xl sm:p-8">
+    <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <div className="relative w-full max-w-md rounded-3xl border border-zinc-200 bg-white p-7 text-black shadow-2xl sm:p-8">
         <button
           onClick={close}
-          className="absolute right-5 top-5 rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          className="absolute right-5 top-5 rounded-lg p-2 text-zinc-400 hover:bg-zinc-100 hover:text-black"
           aria-label="Close"
         >
           <X className="h-5 w-5" />
         </button>
 
         <div className="mb-6">
-          <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+          <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl bg-orange-500 text-white shadow-lg shadow-orange-500/25">
             <CheckCircle2 className="h-6 w-6" />
           </div>
-          <h2 className="text-2xl font-extrabold tracking-tight text-slate-950">
+          <h2 className="text-2xl font-extrabold tracking-tight text-black">
             {step === 'DETAILS'
               ? mode === 'SIGN_IN'
-                ? 'Welcome back'
+                ? 'Welcome to RideFlow'
                 : 'Create your account'
               : 'Verify your number'}
           </h2>
-          <p className="mt-1.5 text-sm leading-6 text-slate-500">
+          <p className="mt-1.5 text-sm leading-6 text-zinc-500">
             {step === 'DETAILS'
-              ? 'Select your portal role and sign in via mobile OTP or instant demo access.'
+              ? 'Select your role and sign in via mobile OTP or instant demo access.'
               : `Enter the 6-digit code for +91 ${phone} (Demo OTP: 123456)`}
           </p>
         </div>
@@ -110,13 +110,15 @@ export const AuthModal: React.FC = () => {
               onClick={() => setSelectedRole(opt.id)}
               className={`flex flex-col items-center rounded-xl border p-2.5 text-center transition ${
                 selectedRole === opt.id
-                  ? 'border-blue-600 bg-blue-50 text-blue-700 shadow-sm'
-                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
+                  ? 'border-orange-500 bg-orange-500 text-white shadow-md shadow-orange-500/20'
+                  : 'border-zinc-200 bg-zinc-50 text-black hover:border-black'
               }`}
             >
               {opt.icon}
               <span className="mt-1 text-xs font-bold">{opt.label}</span>
-              <span className="text-[10px] text-slate-400">{opt.desc}</span>
+              <span className={`text-[10px] ${selectedRole === opt.id ? 'text-orange-100' : 'text-zinc-500'}`}>
+                {opt.desc}
+              </span>
             </button>
           ))}
         </div>
@@ -124,70 +126,70 @@ export const AuthModal: React.FC = () => {
         {step === 'DETAILS' ? (
           <form onSubmit={sendCode} className="space-y-4">
             {mode === 'SIGN_UP' && (
-              <label className="block text-sm font-semibold text-slate-700">
+              <label className="block text-sm font-semibold text-zinc-800">
                 Full name
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Your name"
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-slate-900 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                  className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-4 py-3 text-black outline-none transition focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10"
                 />
               </label>
             )}
-            <label className="block text-sm font-semibold text-slate-700">
+            <label className="block text-sm font-semibold text-zinc-800">
               Mobile number
-              <div className="mt-1.5 flex overflow-hidden rounded-xl border border-slate-200 bg-slate-50 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-500/10">
-                <span className="border-r border-slate-200 px-4 py-3 text-slate-500">+91</span>
+              <div className="mt-1.5 flex overflow-hidden rounded-xl border border-zinc-300 bg-zinc-50 focus-within:border-orange-500 focus-within:ring-4 focus-within:ring-orange-500/10">
+                <span className="border-r border-zinc-200 px-4 py-3 text-zinc-500">+91</span>
                 <input
                   required
                   value={phone}
                   onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
                   maxLength={10}
                   placeholder="98765 43210"
-                  className="w-full bg-transparent px-4 py-3 text-slate-900 outline-none"
+                  className="w-full bg-transparent px-4 py-3 text-black outline-none"
                 />
               </div>
             </label>
             {error && <p className="text-sm font-medium text-red-600">{error}</p>}
             <button
               disabled={isLoading}
-              className="w-full rounded-xl bg-blue-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:opacity-60"
+              className="w-full rounded-xl bg-orange-500 py-3.5 text-sm font-bold text-white shadow-lg shadow-orange-500/25 transition hover:bg-orange-600 disabled:opacity-60"
             >
               {isLoading ? 'Sending code...' : `Continue as ${selectedRole}`}
             </button>
 
             {/* 1-Click Demo Fast Pass */}
-            <div className="border-t border-slate-200 pt-4">
-              <div className="mb-2 flex items-center justify-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                <Zap className="h-3.5 w-3.5 text-amber-500" />
+            <div className="border-t border-zinc-200 pt-4">
+              <div className="mb-2 flex items-center justify-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                <Zap className="h-3.5 w-3.5 text-orange-500" />
                 <span>1-Click Demo Fast Pass</span>
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => loginAsDemoRole('RIDER')}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-xs font-bold text-slate-700 transition hover:border-blue-500 hover:bg-blue-50 hover:text-blue-700"
+                  className="rounded-xl bg-black px-2 py-2.5 text-xs font-bold text-white transition hover:bg-orange-500"
                 >
                   Rider Demo
                 </button>
                 <button
                   type="button"
                   onClick={() => loginAsDemoRole('DRIVER')}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-xs font-bold text-slate-700 transition hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700"
+                  className="rounded-xl bg-black px-2 py-2.5 text-xs font-bold text-white transition hover:bg-orange-500"
                 >
                   Captain Demo
                 </button>
                 <button
                   type="button"
                   onClick={() => loginAsDemoRole('ADMIN')}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-xs font-bold text-slate-700 transition hover:border-amber-500 hover:bg-amber-50 hover:text-amber-700"
+                  className="rounded-xl bg-black px-2 py-2.5 text-xs font-bold text-white transition hover:bg-orange-500"
                 >
                   Admin Demo
                 </button>
               </div>
             </div>
 
-            <p className="pt-1 text-center text-sm text-slate-500">
+            <p className="pt-1 text-center text-sm text-zinc-500">
               {mode === 'SIGN_IN' ? "Don't have an account?" : 'Already have an account?'}{' '}
               <button
                 type="button"
@@ -195,7 +197,7 @@ export const AuthModal: React.FC = () => {
                   setMode(mode === 'SIGN_IN' ? 'SIGN_UP' : 'SIGN_IN');
                   setError('');
                 }}
-                className="font-bold text-blue-600 hover:text-blue-700"
+                className="font-bold text-orange-600 hover:text-orange-700"
               >
                 {mode === 'SIGN_IN' ? 'Sign up' : 'Sign in'}
               </button>
@@ -210,12 +212,12 @@ export const AuthModal: React.FC = () => {
               onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
               maxLength={6}
               placeholder="123456"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-4 text-center text-2xl font-bold tracking-[0.5em] text-slate-900 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+              className="w-full rounded-xl border border-zinc-300 bg-zinc-50 px-4 py-4 text-center text-2xl font-bold tracking-[0.5em] text-black outline-none focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10"
             />
             {error && <p className="text-sm font-medium text-red-600">{error}</p>}
             <button
               disabled={isLoading}
-              className="w-full rounded-xl bg-blue-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:opacity-60"
+              className="w-full rounded-xl bg-orange-500 py-3.5 text-sm font-bold text-white shadow-lg shadow-orange-500/25 transition hover:bg-orange-600 disabled:opacity-60"
             >
               {isLoading ? 'Verifying...' : `Verify & Open ${selectedRole} View`}
             </button>
@@ -225,7 +227,7 @@ export const AuthModal: React.FC = () => {
                 setStep('DETAILS');
                 setError('');
               }}
-              className="mx-auto flex items-center gap-1 text-sm font-semibold text-slate-500 hover:text-blue-600"
+              className="mx-auto flex items-center gap-1 text-sm font-semibold text-zinc-500 hover:text-black"
             >
               <ArrowLeft className="h-4 w-4" /> Change number
             </button>

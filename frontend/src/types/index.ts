@@ -19,6 +19,32 @@ export type RideStatus =
   | 'COMPLETED'
   | 'CANCELLED';
 
+export type PaymentMethod = 'WALLET' | 'UPI' | 'CASH';
+
+export interface PaymentReceipt {
+  id: string;
+  transactionId: string;
+  rideId: string;
+  amount: number;
+  method: PaymentMethod;
+  captainShare: number;
+  platformShare: number;
+  paidAt: string;
+}
+
+export interface AuditRideRecord {
+  id: string;
+  rider: string;
+  driver: string;
+  from: string;
+  to: string;
+  fare: number;
+  status: RideStatus;
+  paymentStatus: 'PENDING' | 'PAID';
+  paymentMethod?: PaymentMethod;
+  createdAt: string;
+}
+
 export interface LocationPoint {
   lat: number;
   lng: number;
@@ -39,6 +65,7 @@ export interface Ride {
   estimatedFare: number;
   actualFare?: number;
   vehicleType?: string;
+  ridePin?: string;
   createdAt?: string;
   startedAt?: string;
   completedAt?: string;

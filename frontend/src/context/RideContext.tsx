@@ -1,5 +1,14 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { Ride, LocationPoint, VehicleOption, DriverInfo, RideStatus } from '../types';
+import {
+  Ride,
+  LocationPoint,
+  VehicleOption,
+  DriverInfo,
+  RideStatus,
+  PaymentMethod,
+  PaymentReceipt,
+  AuditRideRecord,
+} from '../types';
 import { api, VEHICLE_OPTIONS, DEMO_DRIVERS, calculateHaversine } from '../services/api';
 import { useAuth } from './AuthContext';
 import {
@@ -22,9 +31,20 @@ interface RideContextType {
   etaSeconds: number;
   distanceKm: number;
   estimatedFare: number;
+  ridePin: string;
   isMatching: boolean;
   isCompleted: boolean;
   isDemoFallback: boolean;
+  paymentCompleted: boolean;
+  paymentReceipt: PaymentReceipt | null;
+  walletBalance: number;
+  captainEarnings: number;
+  captainCompletedTrips: number;
+  lastCaptainPayout: number | null;
+  auditRides: AuditRideRecord[];
+  totalTripsCount: number;
+  totalGmv: number;
+  totalPlatformRevenue: number;
   aiSurgeMultiplier: number;
   aiSafetyAlert: string | null;
   setPickup: (p: LocationPoint) => void;
@@ -34,11 +54,49 @@ interface RideContextType {
   cancelRide: () => void;
   driverAcceptRide: () => void;
   driverArriveAtPickup: () => void;
-  driverStartRide: () => Promise<void>;
+  driverStartRide: (enteredPin?: string) => Promise<{ ok: boolean; error?: string }>;
   driverCompleteRide: () => Promise<void>;
+  settlePayment: (method: PaymentMethod) => Promise<PaymentReceipt>;
   resetRide: () => void;
   dismissSafetyAlert: () => void;
 }
+
+const INITIAL_AUDIT_RIDES: AuditRideRecord[] = [
+  {
+    id: 'RIDE-8902',
+    rider: 'Priya Sharma',
+    driver: 'Rajesh Kumar',
+    from: 'Indiranagar Metro',
+    to: 'HSR Layout',
+    fare: 224,
+    status: 'COMPLETED',
+    paymentStatus: 'PAID',
+    paymentMethod: 'UPI',
+    createdAt: '10m ago',
+  },
+  {
+    id: 'RIDE-8903',
+    rider: 'Aman Verma',
+    driver: 'Mohammed Imran',
+    from: 'MG Road',
+    to: 'Koramangala',
+    fare: 145,
+    status: 'RIDE_STARTED',
+    paymentStatus: 'PENDING',
+    createdAt: '4m ago',
+  },
+  {
+    id: 'RIDE-8904',
+    rider: 'Sneha Patel',
+    driver: 'Suresh Gowda',
+    from: 'Whitefield ITPL',
+    to: 'Airport (BLR)',
+    fare: 780,
+    status: 'ACCEPTED',
+    paymentStatus: 'PENDING',
+    createdAt: '2m ago',
+  },
+];
 
 const RideContext = createContext<RideContextType | undefined>(undefined);
 
@@ -57,7 +115,7 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
     address: 'Koramangala Sony Signal',
   });
 
-  const [selectedVehicle, setSelectedVehicle] = useState<VehicleOption>(VEHICLE_OPTIONS[2]); // Mini Cab default
+  const [selectedVehicle, setSelectedVehicle] = useState<VehicleOption>(VEHICLE_OPTIONS[2]);
   const [activeRide, setActiveRide] = useState<Ride | null>(null);
   const [matchedDriver, setMatchedDriver] = useState<DriverInfo | null>(null);
   const [driverPosition, setDriverPosition] = useState<LatLngPoint | null>(null);
@@ -70,9 +128,22 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   const [driverRoute, setDriverRoute] = useState<LatLngPoint[]>([]);
   const [etaSeconds, setEtaSeconds] = useState(180);
+  const [ridePin] = useState('4289');
   const [isMatching, setIsMatching] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
   const [isDemoFallback, setIsDemoFallback] = useState(false);
+
+  // Payment, Wallet, Captain & Admin Live Ledger States
+  const [paymentCompleted, setPaymentCompleted] = useState(false);
+  const [paymentReceipt, setPaymentReceipt] = useState<PaymentReceipt | null>(null);
+  const [walletBalance, setWalletBalance] = useState<number>(450);
+  const [captainEarnings, setCaptainEarnings] = useState<number>(1420);
+  const [captainCompletedTrips, setCaptainCompletedTrips] = useState<number>(8);
+  const [lastCaptainPayout, setLastCaptainPayout] = useState<number | null>(null);
+  const [auditRides, setAuditRides] = useState<AuditRideRecord[]>(INITIAL_AUDIT_RIDES);
+  const [totalTripsCount, setTotalTripsCount] = useState<number>(1842);
+  const [totalGmv, setTotalGmv] = useState<number>(324900);
+  const [totalPlatformRevenue, setTotalPlatformRevenue] = useState<number>(64980);
 
   // AI PredictaRide States
   const [aiSurgeMultiplier, setAiSurgeMultiplier] = useState(1.15);
@@ -80,6 +151,41 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const simulationRef = useRef<number | null>(null);
   const routeIndexRef = useRef<number>(0);
+
+  const upsertAuditRide = (rideId: string, patch: Partial<AuditRideRecord>) => {
+    setAuditRides((prev) => {
+      const exists = prev.some((r) => r.id === rideId);
+      if (exists) {
+        return prev.map((r) => (r.id === rideId ? { ...r, ...patch } : r));
+      }
+      const created: AuditRideRecord = {
+        id: rideId,
+        rider: patch.rider || user?.name || 'Sathya G. (Rider)',
+        driver: patch.driver || 'Searching...',
+        from: patch.from || pickup.address,
+        to: patch.to || drop.address,
+        fare: patch.fare ?? estimatedFare,
+        status: patch.status || 'MATCHING',
+        paymentStatus: patch.paymentStatus || 'PENDING',
+        paymentMethod: patch.paymentMethod,
+        createdAt: 'Just now',
+      };
+      return [created, ...prev];
+    });
+  };
+
+  // Fetch initial wallet balance if backend is live
+  useEffect(() => {
+    if (!user?.id) return;
+    api
+      .getWallet(user.id)
+      .then((w) => {
+        if (typeof w?.balance === 'number') setWalletBalance(w.balance);
+      })
+      .catch(() => {
+        // Keep local wallet state when backend is offline
+      });
+  }, [user?.id]);
 
   // Keep Pickup -> Drop road route updated whenever pickup/drop change
   useEffect(() => {
@@ -160,7 +266,6 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     } else if (activeRide.status === 'RIDE_STARTED') {
       routeIndexRef.current = 0;
-      // Start exactly from pickup -> drop route if driver is at pickup
       setDriverRoute(tripRoute.length >= 2 ? tripRoute : generateCurvedRoute(pickup, drop));
       fetchRoadRoute(pickup, drop).then((route) => {
         if (!cancelled) {
@@ -203,6 +308,7 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setDriverPosition({ lat: pickup.lat, lng: pickup.lng });
         setEtaSeconds(0);
         setActiveRide((prev) => (prev ? { ...prev, status: 'DRIVER_ARRIVING' } : null));
+        upsertAuditRide(activeRide.id, { status: 'DRIVER_ARRIVING' });
       } else if (isToDrop) {
         setDriverPosition({ lat: drop.lat, lng: drop.lng });
         setEtaSeconds(0);
@@ -218,6 +324,8 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const requestRide = async () => {
     setIsMatching(true);
     setIsCompleted(false);
+    setPaymentCompleted(false);
+    setPaymentReceipt(null);
     setIsDemoFallback(false);
 
     const riderId = user?.id || 'demo-rider-1';
@@ -236,10 +344,9 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
         vehicleType: selectedVehicle.id,
       });
     } catch {
-      // Graceful fallback when backend microservices are offline
       setIsDemoFallback(true);
       createdRide = {
-        id: `demo-ride-${Date.now()}`,
+        id: `RIDE-${Math.floor(1000 + Math.random() * 9000)}`,
         riderId,
         pickupLatitude: pickup.lat,
         pickupLongitude: pickup.lng,
@@ -250,13 +357,24 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
         status: 'MATCHING',
         estimatedFare,
         vehicleType: selectedVehicle.id,
+        ridePin,
         createdAt: new Date().toISOString(),
       };
     }
 
-    setActiveRide(createdRide);
+    const displayId = createdRide.id.length > 10 ? `RIDE-${createdRide.id.slice(0, 4).toUpperCase()}` : createdRide.id;
+    setActiveRide({ ...createdRide, ridePin });
+    upsertAuditRide(createdRide.id, {
+      id: displayId,
+      rider: user?.name || 'Sathya G. (Rider)',
+      driver: 'Matching...',
+      from: pickup.address,
+      to: drop.address,
+      fare: estimatedFare,
+      status: 'MATCHING',
+      paymentStatus: 'PENDING',
+    });
 
-    // Realistic driver matching transition
     setTimeout(() => {
       const driver = { ...DEMO_DRIVERS[0] };
       routeIndexRef.current = 0;
@@ -264,12 +382,16 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setDriverPosition({ lat: driver.lat, lng: driver.lng });
       setActiveRide((prev) =>
         prev && prev.status !== 'CANCELLED'
-          ? { ...prev, status: 'ACCEPTED', driverId: driver.id }
+          ? { ...prev, status: 'ACCEPTED', driverId: driver.id, ridePin }
           : prev
       );
+      upsertAuditRide(createdRide.id, {
+        driver: driver.name,
+        status: 'ACCEPTED',
+      });
       setIsMatching(false);
       setEtaSeconds(180);
-    }, 2800);
+    }, 2600);
   };
 
   const driverAcceptRide = () => {
@@ -277,7 +399,10 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
     routeIndexRef.current = 0;
     setMatchedDriver(driver);
     setDriverPosition({ lat: driver.lat, lng: driver.lng });
-    setActiveRide((prev) => (prev ? { ...prev, status: 'ACCEPTED', driverId: driver.id } : null));
+    setActiveRide((prev) => (prev ? { ...prev, status: 'ACCEPTED', driverId: driver.id, ridePin } : null));
+    if (activeRide) {
+      upsertAuditRide(activeRide.id, { driver: driver.name, status: 'ACCEPTED' });
+    }
     setIsMatching(false);
   };
 
@@ -285,26 +410,41 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setDriverPosition({ lat: pickup.lat, lng: pickup.lng });
     setEtaSeconds(0);
     setActiveRide((prev) => (prev ? { ...prev, status: 'DRIVER_ARRIVING' } : null));
+    if (activeRide) {
+      upsertAuditRide(activeRide.id, { status: 'DRIVER_ARRIVING' });
+    }
   };
 
-  const driverStartRide = async () => {
+  const driverStartRide = async (enteredPin?: string): Promise<{ ok: boolean; error?: string }> => {
+    const cleanPin = (enteredPin ?? '').trim();
+    if (cleanPin !== ridePin) {
+      return {
+        ok: false,
+        error: `Invalid Ride PIN "${cleanPin || 'empty'}". Ask the rider for their 4-digit PIN (${ridePin}).`,
+      };
+    }
+
     routeIndexRef.current = 0;
     setDriverPosition({ lat: pickup.lat, lng: pickup.lng });
     setEtaSeconds(Math.max(60, Math.round(distanceKm * 2.5 * 60)));
 
-    if (activeRide && !activeRide.id.startsWith('demo-')) {
+    if (activeRide && !activeRide.id.startsWith('RIDE-')) {
       try {
         await api.startRide(activeRide.id);
       } catch {
-        // Proceed in local UI state if backend transition rejects/offline
+        // Proceed cleanly in UI state
       }
     }
 
     setActiveRide((prev) => (prev ? { ...prev, status: 'RIDE_STARTED' } : null));
+    if (activeRide) {
+      upsertAuditRide(activeRide.id, { status: 'RIDE_STARTED' });
+    }
+    return { ok: true };
   };
 
   const driverCompleteRide = async () => {
-    if (activeRide && !activeRide.id.startsWith('demo-')) {
+    if (activeRide && !activeRide.id.startsWith('RIDE-')) {
       try {
         await api.completeRide(activeRide.id);
       } catch {
@@ -315,14 +455,80 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setActiveRide((prev) =>
       prev ? { ...prev, status: 'COMPLETED', actualFare: estimatedFare } : null
     );
+    if (activeRide) {
+      upsertAuditRide(activeRide.id, { status: 'COMPLETED', fare: estimatedFare });
+    }
     setIsCompleted(true);
+  };
+
+  const settlePayment = async (method: PaymentMethod): Promise<PaymentReceipt> => {
+    if (paymentCompleted && paymentReceipt) {
+      return paymentReceipt;
+    }
+
+    const rideId = activeRide?.id || `RIDE-${Date.now()}`;
+    let txId = `TXN-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
+
+    try {
+      const res = await api.processPayment({
+        rideId,
+        riderId: activeRide?.riderId || user?.id || 'demo-rider-1',
+        driverId: matchedDriver?.id || 'driver-001',
+        amount: estimatedFare,
+        method,
+      });
+      if (res?.transactionId) txId = res.transactionId;
+    } catch {
+      // Offline / demo settlement fallback
+    }
+
+    const captainShare = Math.round(estimatedFare * 0.8 * 100) / 100;
+    const platformShare = Math.round(estimatedFare * 0.2 * 100) / 100;
+
+    const receipt: PaymentReceipt = {
+      id: `pay-${Date.now()}`,
+      transactionId: txId,
+      rideId,
+      amount: estimatedFare,
+      method,
+      captainShare,
+      platformShare,
+      paidAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    if (method === 'WALLET') {
+      setWalletBalance((prev) => Math.max(0, Math.round((prev - estimatedFare) * 100) / 100));
+    }
+
+    setCaptainEarnings((prev) => Math.round((prev + captainShare) * 100) / 100);
+    setCaptainCompletedTrips((prev) => prev + 1);
+    setLastCaptainPayout(captainShare);
+    setTotalTripsCount((prev) => prev + 1);
+    setTotalGmv((prev) => prev + estimatedFare);
+    setTotalPlatformRevenue((prev) => Math.round((prev + platformShare) * 100) / 100);
+
+    upsertAuditRide(rideId, {
+      status: 'COMPLETED',
+      fare: estimatedFare,
+      paymentStatus: 'PAID',
+      paymentMethod: method,
+    });
+
+    setPaymentReceipt(receipt);
+    setPaymentCompleted(true);
+    return receipt;
   };
 
   const cancelRide = () => {
     if (simulationRef.current) clearTimeout(simulationRef.current);
+    if (activeRide) {
+      upsertAuditRide(activeRide.id, { status: 'CANCELLED' });
+    }
     setActiveRide(null);
     setIsMatching(false);
     setIsCompleted(false);
+    setPaymentCompleted(false);
+    setPaymentReceipt(null);
     setMatchedDriver(null);
     setDriverPosition(null);
     setDriverRoute([]);
@@ -333,6 +539,8 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setActiveRide(null);
     setIsMatching(false);
     setIsCompleted(false);
+    setPaymentCompleted(false);
+    setPaymentReceipt(null);
     setMatchedDriver(null);
     setDriverPosition(null);
     setDriverRoute([]);
@@ -353,9 +561,20 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
         etaSeconds,
         distanceKm,
         estimatedFare,
+        ridePin,
         isMatching,
         isCompleted,
         isDemoFallback,
+        paymentCompleted,
+        paymentReceipt,
+        walletBalance,
+        captainEarnings,
+        captainCompletedTrips,
+        lastCaptainPayout,
+        auditRides,
+        totalTripsCount,
+        totalGmv,
+        totalPlatformRevenue,
         aiSurgeMultiplier,
         aiSafetyAlert,
         setPickup,
@@ -367,6 +586,7 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
         driverArriveAtPickup,
         driverStartRide,
         driverCompleteRide,
+        settlePayment,
         resetRide,
         dismissSafetyAlert: () => setAiSafetyAlert(null),
       }}

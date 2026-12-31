@@ -219,6 +219,10 @@ export const api = {
     return request(`${RIDE_URL}/api/v1/rides/${rideId}/complete`, { method: 'PUT' });
   },
 
+  async getRecentRides(): Promise<Ride[]> {
+    return request<Ride[]>(`${RIDE_URL}/api/v1/rides/recent`);
+  },
+
   // Wallet & Payments
   async getWallet(userId: string): Promise<WalletInfo> {
     return request(`${PAYMENT_URL}/api/v1/payments/wallet/${userId}`);
