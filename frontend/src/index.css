@@ -99,6 +99,10 @@ body {
   border: none;
 }
 
+.dark-osm-tiles .leaflet-tile-pane {
+  filter: invert(92%) hue-rotate(180deg) brightness(95%) contrast(92%) saturate(85%);
+}
+
 @keyframes float {
   0%, 100% { transform: translateY(0px); }
   50% { transform: translateY(-8px); }

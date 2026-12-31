@@ -37,7 +37,7 @@ export const AdminView: React.FC = () => {
         }
         const started = performance.now();
         const controller = new AbortController();
-        const timer = window.setTimeout(() => controller.abort(), 2200);
+        const timer = window.setTimeout(() => controller.abort(), 25000);
         try {
           const res = await fetch(`${svc.url}/actuator/health`, { signal: controller.signal });
           const elapsed = Math.max(1, Math.round(performance.now() - started));
@@ -65,6 +65,11 @@ export const AdminView: React.FC = () => {
   }, []);
 
   const upCount = services.filter((s) => s.status === 'UP').length;
+  const targetEndpoint = UNIFIED_URL || import.meta.env.VITE_AUTH_URL || 'http://localhost:8081';
+  const isMissingProdUrl =
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:' &&
+    targetEndpoint.startsWith('http://localhost');
 
   const recentRides = [
     { id: 'RIDE-8902', rider: 'Priya Sharma', driver: 'Rajesh K.', from: 'Indiranagar', to: 'HSR Layout', fare: '₹224', status: 'COMPLETED' },
@@ -198,8 +203,15 @@ export const AdminView: React.FC = () => {
             </div>
           </div>
 
-          <div className="pt-3 border-t border-white/10 text-[11px] text-zinc-500 text-center font-mono">
-            Docker Compose • 5 Spring Boot + MySQL + Redis + Kafka
+          <div className="pt-3 border-t border-white/10 text-[11px] text-zinc-500 text-center font-mono space-y-1">
+            <div className="truncate" title={targetEndpoint}>
+              Target: {targetEndpoint}
+            </div>
+            {isMissingProdUrl && (
+              <div className="text-amber-400 text-[10px]">
+                Set VITE_API_URL=https://rideflow-demo.onrender.com in Vercel Env Vars & redeploy
+              </div>
+            )}
           </div>
         </div>
       </div>
