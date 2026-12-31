@@ -1,15 +1,19 @@
 server:
-  port: 8085
+  port: ${PORT:8085}
 
 jwt:
   secret: ${JWT_SECRET}
+
+app:
+  cors:
+    allowed-origins: ${ALLOWED_ORIGINS:http://localhost:5173}
 
 spring:
   application:
     name: payment-service
 
   datasource:
-    url: jdbc:mysql://${MYSQL_HOST:mysql}:${MYSQL_PORT:3306}/${MYSQL_DB:ride_db}?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://${MYSQL_HOST:mysql}:${MYSQL_PORT:3306}/${MYSQL_DB:payment_db}?createDatabaseIfNotExist=true&useSSL=${MYSQL_SSL:false}&allowPublicKeyRetrieval=true}
     username: ${MYSQL_USER:root}
     password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver

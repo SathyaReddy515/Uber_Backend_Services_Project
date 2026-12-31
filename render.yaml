@@ -1,0 +1,125 @@
+services:
+  # 1. Auth Service (JWT + Mobile OTP + RBAC)
+  - type: web
+    name: rideflow-auth
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./auth-service/auth-service/Dockerfile
+    dockerContext: ./auth-service/auth-service
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: MYSQL_USER
+        sync: false
+      - key: MYSQL_PASSWORD
+        sync: false
+      - key: REDIS_HOST
+        sync: false
+      - key: REDIS_PORT
+        value: "6379"
+      - key: REDIS_PASSWORD
+        sync: false
+      - key: REDIS_SSL
+        value: "true"
+      - key: JWT_SECRET
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: DEMO_OTP_ENABLED
+        value: "true"
+
+  # 2. Location Service (Redis GEO Driver Tracking)
+  - type: web
+    name: rideflow-location
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./location-service/location-service/Dockerfile
+    dockerContext: ./location-service/location-service
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_DATA_REDIS_HOST
+        sync: false
+      - key: SPRING_DATA_REDIS_PORT
+        value: "6379"
+      - key: REDIS_PASSWORD
+        sync: false
+      - key: REDIS_SSL
+        value: "true"
+      - key: ALLOWED_ORIGINS
+        sync: false
+
+  # 3. Ride Service (Bookings, Fare Engine, Kafka Producer, SSE)
+  - type: web
+    name: rideflow-ride
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./ride-service/ride-service/Dockerfile
+    dockerContext: ./ride-service/ride-service
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: MYSQL_USER
+        sync: false
+      - key: MYSQL_PASSWORD
+        sync: false
+      - key: SPRING_KAFKA_BOOTSTRAP_SERVERS
+        sync: false
+      - key: SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL
+        value: SASL_SSL
+      - key: SPRING_KAFKA_PROPERTIES_SASL_MECHANISM
+        value: SCRAM-SHA-256
+      - key: SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: SMS_ENABLED
+        value: "false"
+
+  # 4. Matching Service (Kafka Consumer + Feign + Resilience4j)
+  - type: web
+    name: rideflow-matching
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./matching-service/matching-service/Dockerfile
+    dockerContext: ./matching-service/matching-service
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: LOCATION_SERVICE_URL
+        sync: false
+      - key: SPRING_KAFKA_BOOTSTRAP_SERVERS
+        sync: false
+      - key: SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL
+        value: SASL_SSL
+      - key: SPRING_KAFKA_PROPERTIES_SASL_MECHANISM
+        value: SCRAM-SHA-256
+      - key: SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG
+        sync: false
+
+  # 5. Payment Service (Wallets, 80/20 Split, Transactions)
+  - type: web
+    name: rideflow-payment
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./payment-service/payment-service/Dockerfile
+    dockerContext: ./payment-service/payment-service
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: MYSQL_USER
+        sync: false
+      - key: MYSQL_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false

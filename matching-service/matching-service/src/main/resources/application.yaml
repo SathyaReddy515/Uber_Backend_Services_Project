@@ -1,6 +1,6 @@
 # ── Server ────────────────────────────────────────────────────────────────────
 server:
-  port: 8084
+  port: ${PORT:8084}
 
 # ── Application ───────────────────────────────────────────────────────────────
 spring:
@@ -9,7 +9,7 @@ spring:
 
   # ── Kafka ──────────────────────────────────────────────────────────────────
   kafka:
-    bootstrap-servers: kafka:29092
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:kafka:29092}
 
     consumer:
       group-id: matching-service-group
@@ -40,7 +40,7 @@ spring:
 # ── Location Service URL (Feign) ───────────────────────────────────────────────
 location:
   service:
-    url: http://localhost:8082   # overridden to http://location-service:8082 in Docker
+    url: ${LOCATION_SERVICE_URL:http://localhost:8082}   # overridden in Docker / Render
 
 # ── T1.12: Resilience4j Circuit Breaker Config ────────────────────────────────
 resilience4j:

@@ -8,19 +8,28 @@ import { RiderView } from './pages/RiderView';
 import { DriverView } from './pages/DriverView';
 import { AdminView } from './pages/AdminView';
 
-const MainContent: React.FC = () => {
+const AppShell: React.FC = () => {
   const { activeView, role } = useAuth();
-
-  if (activeView === 'LANDING') {
-    return <LandingPage />;
-  }
+  const isApp = activeView === 'APP';
 
   return (
-    <main className="flex-1">
-      {role === 'RIDER' && <RiderView />}
-      {role === 'DRIVER' && <DriverView />}
-      {role === 'ADMIN' && <AdminView />}
-    </main>
+    <div
+      className={`min-h-screen flex flex-col transition-colors ${
+        isApp ? 'bg-black text-white' : 'bg-white text-slate-950'
+      }`}
+    >
+      <Navbar />
+      {!isApp ? (
+        <LandingPage />
+      ) : (
+        <main className="flex-1">
+          {role === 'RIDER' && <RiderView />}
+          {role === 'DRIVER' && <DriverView />}
+          {role === 'ADMIN' && <AdminView />}
+        </main>
+      )}
+      <AuthModal />
+    </div>
   );
 };
 
@@ -28,11 +37,7 @@ export const App: React.FC = () => {
   return (
     <AuthProvider>
       <RideProvider>
-        <div className="min-h-screen flex flex-col bg-white text-slate-950">
-          <Navbar />
-          <MainContent />
-          <AuthModal />
-        </div>
+        <AppShell />
       </RideProvider>
     </AuthProvider>
   );

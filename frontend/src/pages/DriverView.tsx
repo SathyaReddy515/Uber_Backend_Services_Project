@@ -7,6 +7,7 @@ export const DriverView: React.FC = () => {
   const {
     activeRide,
     driverAcceptRide,
+    driverArriveAtPickup,
     driverStartRide,
     driverCompleteRide,
     estimatedFare,
@@ -171,10 +172,7 @@ export const DriverView: React.FC = () => {
               {/* Status Action Buttons */}
               {activeRide.status === 'ACCEPTED' && (
                 <button
-                  onClick={() => {
-                    // Mark arrived
-                    driverStartRide();
-                  }}
+                  onClick={driverArriveAtPickup}
                   className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-sm shadow-lg transition-all"
                 >
                   I've Arrived at Pickup Point

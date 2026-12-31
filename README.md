@@ -1,188 +1,158 @@
-# 🚖 RideFlow — Production-Grade Ride-Hailing Platform
-### Final Year Project | Microservices & Event-Driven Architecture
+# 🚖 RideFlow — Distributed Ride-Hailing Platform
 
-[![Spring Boot 3.5](https://img.shields.io/badge/Spring%20Boot-3.5.0-brightgreen.svg)](https://spring.io/projects/spring-boot)
-[![Kafka](https://img.shields.io/badge/Apache%20Kafka-Distributed%20Streaming-orange.svg)](https://kafka.apache.org/)
-[![Redis GEO](https://img.shields.io/badge/Redis-GEO%20Spatial-red.svg)](https://redis.io/)
-[![React + Vite](https://img.shields.io/badge/Frontend-React%2018%20%2B%20Vite-blue.svg)](https://vitejs.dev/)
-[![Docker](https://img.shields.io/badge/Docker-Compose%20v3.8-2496ed.svg)](https://www.docker.com/)
+> **Event-driven microservices platform built with Spring Boot 3.5, Apache Kafka, Redis GEO, MySQL/Flyway, Resilience4j, and React + TypeScript + Leaflet.**
 
-An enterprise-grade, event-driven urban mobility platform inspired by **Uber and Rapido**. Built with a high-throughput microservices backend powered by **Spring Boot 3.5**, **Apache Kafka**, **Redis GEO**, and **MySQL**, accompanied by a responsive **React Web Application** accessible from laptop or mobile browsers.
+[![Java 21](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)](https://openjdk.org/)
+[![Spring Boot 3.5](https://img.shields.io/badge/Spring%20Boot-3.5.0-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
+[![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-Event%20Streaming-231F20?logo=apachekafka&logoColor=white)](https://kafka.apache.org/)
+[![Redis GEO](https://img.shields.io/badge/Redis-GEO%20%26%20Locks-DC382D?logo=redis&logoColor=white)](https://redis.io/)
+[![MySQL + Flyway](https://img.shields.io/badge/MySQL%208-Flyway%20Migrations-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
+[![React 18 + Vite](https://img.shields.io/badge/React%2018-TypeScript%20%2B%20Leaflet-61DAFB?logo=react&logoColor=black)](https://vitejs.dev/)
+[![Docker](https://img.shields.io/badge/Docker-Compose%20%26%20Render-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
+
+**RideFlow** models the core backend engineering challenges behind high-throughput urban mobility platforms (Uber / Rapido): sub-second geospatial driver discovery, race-condition-free driver reservation, guaranteed event delivery via the Transactional Outbox pattern, circuit-broken service calls, optimistic wallet locking, and real-time ride tracking in a single RBAC-enabled web client.
+
+---
+
+## ✨ Engineering Highlights (At a Glance)
+
+| Problem Solved | Engineering Pattern Implemented | Where |
+|---|---|---|
+| **Dual-write inconsistency** between DB & Kafka | **Transactional Outbox** (`ride_outbox_events` + scheduled publisher) | [`ride-service`](./ride-service/ride-service) |
+| **Double-booking one driver** across concurrent requests | **Atomic Redis Driver Lease** (`reserve` / `release`) during matching | [`location-service`](./location-service/location-service) & [`matching-service`](./matching-service/matching-service) |
+| **Cascading failure** when geospatial lookup degrades | **Resilience4j Circuit Breaker + TimeLimiter** around OpenFeign | [`LocationServiceClient.java`](./matching-service/matching-service/src/main/java/com/rideshare/matchingservice/client/LocationServiceClient.java) |
+| **Poison-pill / failed Kafka events** | **Exponential Backoff Retries + Dead Letter Queues** (`*.DLQ`) | [`KafkaConfig.java`](./ride-service/ride-service/src/main/java/com/rideshare/rideservice/config/KafkaConfig.java) |
+| **Wallet race conditions** on concurrent payouts | **JPA Optimistic Locking** (`@Version`) + double-entry ledger (80/20 split) | [`payment-service`](./payment-service/payment-service) |
+| **Brute-force OTP & unauthorized access** | **Stateless HMAC-SHA256 JWT**, Redis OTP attempt limits, resource ownership checks | [`auth-service`](./auth-service/auth-service) & OAuth2 Resource Servers |
+| **Live rider updates without polling** | **Authenticated Server-Sent Events (SSE)** stream per user | [`RideNotificationController.java`](./ride-service/ride-service/src/main/java/com/rideshare/rideservice/controller/RideNotificationController.java) |
+| **Zero-drift database schemas** | **Flyway SQL migrations** with isolated schema history tables per service | `src/main/resources/db/migration/` |
 
 ---
 
 ## 🏛️ System Architecture
 
+![System Architecture Hierarchy](./diagrams/architecture-hierarchy.png)
+
+### Service Topology
+
 ```text
-                               ┌─────────────────────────────┐
-                               │   React Web Application     │
-                               │  (Rider, Driver, Admin)     │
-                               └──────────────┬──────────────┘
-                                              │ REST / JWT
-       ┌──────────────────────┬───────────────┼───────────────┬──────────────────────┐
-       │                      │               │               │                      │
-       ▼                      ▼               ▼               ▼                      ▼
-┌──────────────┐      ┌──────────────┐ ┌──────────────┐ ┌──────────────┐      ┌──────────────┐
-│ auth-service │      │location-svc  │ │ ride-service │ │matching-svc  │      │ payment-svc  │
-│  (Port 8081) │      │ (Port 8082)  │ │ (Port 8083)  │ │ (Port 8084)  │      │ (Port 8085)  │
-└──────┬───────┘      └──────┬───────┘ └──────┬───────┘ └──────┬───────┘      └──────┬───────┘
-       │                     │                │                │                     │
-       │                     │                ▼                │                     │
-       │                     │       Kafka: ride.requested     │                     │
-       │                     │                │                │                     │
-       │                     │                └───────►────────┘                     │
-       │                     │                         │                             │
-       │                     │               Feign Client call                       │
-       │                     │◄────────────────────────┘                             │
-       │                     │                │                                      │
-       │                     │       Kafka: ride.matched                             │
-       │                     │                │                                      │
-       │                     ▼                ▼                                      │
-       │               ┌───────────┐    ┌───────────┐                                │
-       │               │ Redis GEO │    │ Kafka DLQ │                                │
-       │               │  Cluster  │    │  Topics   │                                │
-       │               └───────────┘    └───────────┘                                │
-       ▼                                      ▼                                      ▼
-┌────────────────────────────────────────────────────────────────────────────────────────────┐
-│                                MySQL Database (ride_db)                                    │
-│             Tables: users, rides, payments, wallets, wallet_transactions                   │
-└────────────────────────────────────────────────────────────────────────────────────────────┘
+                       ┌───────────────────────────────────────┐
+                       │   React 18 + TypeScript Web App       │
+                       │  (Rider • Captain • Admin RBAC Views) │
+                       └──────────────────┬────────────────────┘
+                                          │ REST / JWT / SSE
+        ┌─────────────────────┬───────────┼───────────┬─────────────────────┐
+        ▼                     ▼           ▼           ▼                     ▼
+┌──────────────┐     ┌──────────────┐ ┌──────────┐ ┌──────────────┐ ┌──────────────┐
+│ auth-service │     │location-svc  │ │ ride-svc │ │matching-svc  │ │ payment-svc  │
+│  (:8081)     │     │   (:8082)    │ │ (:8083)  │ │   (:8084)    │ │   (:8085)    │
+└──────┬───────┘     └──────┬───────┘ └────┬─────┘ └──────┬───────┘ └──────┬───────┘
+       │                    │              │              │                │
+       │                    │        Outbox│Kafka         │ OpenFeign +    │
+       │                    │              ▼              │ CircuitBreaker │
+       │                    │      [ride.requested] ─────►│                │
+       │                    │◄────────────────────────────┤                │
+       │                    │      (nearby + lease)       │                │
+       │                    │◄──── [ride.matched] ────────┘                │
+       │                    │              │                               │
+       ▼                    ▼              ▼                               ▼
+ ┌───────────┐        ┌───────────┐  ┌───────────┐                   ┌───────────┐
+ │  auth_db  │        │ Redis GEO │  │  ride_db  │                   │payment_db │
+ │  (MySQL)  │        │ & Leases  │  │ + Outbox  │                   │ + Wallets │
+ └───────────┘        └───────────┘  └───────────┘                   └───────────┘
 ```
 
----
+### Kafka Event Flow
 
-## 📦 Microservices Breakdown
+![Kafka Event-Driven Flow](./diagrams/kafka-event-flow.png)
 
-| Service | Port | Database / Storage | Key Responsibilities |
+| Topic | Producer | Consumer | Role |
 |---|---|---|---|
-| **`auth-service`** | `8081` | MySQL (`users`) | JWT stateless auth, phone OTP with master test fallback (`123456`), role-based access (RIDER, DRIVER, ADMIN) |
-| **`location-service`** | `8082` | Redis GEO (`drivers`) | Real-time driver GPS updates (3s heartbeats), geospatial radius querying (`GEORADIUS` / `GEOSEARCH`), driver removal |
-| **`ride-service`** | `8083` | MySQL (`rides`) | Ride lifecycle state machine, Haversine estimated fare calculation, trip start/complete, Kafka event publisher |
-| **`matching-service`** | `8084` | Stateless | Event consumer for `ride.requested`, Resilience4j circuit-breaker protected Feign client, deterministic scoring, producer for `ride.matched` |
-| **`payment-service`** | `8085` | MySQL (`payments`, `wallets`) | Trip fare settlement, in-app wallet balance & top-up, driver net earnings distribution (80/20 split) |
+| `ride.requested` | `ride-service` | `matching-service` | Triggers geospatial candidate lookup & weighted scoring (`0.6` proximity + `0.4` rating) |
+| `ride.matched` | `matching-service` | `ride-service` | Atomically transitions ride state `REQUESTED/MATCHING → ACCEPTED` and pushes SSE update |
+| `ride.requested.DLQ` | Kafka Retry | Ops Inspection | Captures unprocessable booking events after 3 exponential-backoff attempts |
+| `ride.matched.DLQ` | Kafka Retry | Ops Inspection | Captures match-consumption failures for replay/auditing |
 
 ---
 
-## ⚡ Event-Driven Kafka Pipeline
+## 📦 Microservices & API Surface
 
-| Topic | Producer | Consumer | Purpose |
+| Service | Default Port | Data Store | Key Endpoints & Responsibilities |
 |---|---|---|---|
-| `ride.requested` | `ride-service` | `matching-service` | Broadcasts new ride request with pickup/drop coordinates |
-| `ride.matched` | `matching-service` | `ride-service` | Assigns nearest optimal driver to the ride |
-| `ride.requested.DLQ` | `Kafka Retry` | Ops / Inspection | Dead letter queue for unprocessable ride requests |
-| `ride.matched.DLQ` | `Kafka Retry` | Ops / Inspection | Dead letter queue for matching failures |
+| **[`auth-service`](./auth-service/auth-service)** | `8081` | MySQL (`auth_db`), Redis | `POST /api/v1/auth/register`, `/login`, `/otp/send`, `/otp/verify`, `GET /me` — JWT (JJWT 0.12.6), RBAC (`RIDER`, `DRIVER`, `ADMIN`), Redis OTP rate limiting (max 5 attempts) |
+| **[`location-service`](./location-service/location-service)** | `8082` | Redis GEO | `POST /api/v1/locations/drivers/update`, `GET /drivers/nearby`, `POST/DELETE /drivers/{id}/reserve` — geospatial radius search & atomic reservation leases |
+| **[`ride-service`](./ride-service/ride-service)** | `8083` | MySQL (`ride_db`), Kafka | `POST /api/v1/rides/request`, `PUT /{id}/arriving\|start\|complete\|cancel`, `GET /api/v1/notifications/rides/{userId}` — state machine, Haversine fare calculation, Outbox + SSE |
+| **[`matching-service`](./matching-service/matching-service)** | `8084` | Stateless (Kafka + Feign) | Deterministic proximity/rating scoring, Resilience4j circuit breaker (50% threshold / 3s timeout), concurrent reservation retry |
+| **[`payment-service`](./payment-service/payment-service)** | `8085` | MySQL (`payment_db`) | `POST /api/v1/payments/initiate`, `/process`, `GET/POST /wallet/**` — rider debit, 80% captain payout / 20% platform commission, optimistic locking |
 
 ---
 
-## 🤖 PredictaRide AI Engine
+## 🖥️ Web Application (`frontend/`)
 
-PredictaRide tackles core market limitations observed in existing apps (Uber, Ola, Rapido):
+Built with **React 18, TypeScript, Tailwind CSS, and Leaflet Maps** as a unified single-page application supporting 3 RBAC workspaces:
 
-1. **🔮 15-Minute Ahead Surge Forecasting:** Uses predictive time-series models to forecast localized demand spikes before they occur, alerting captains to reposition and giving riders a fair booking window.
-2. **🎯 Decline-Aware Deterministic Matching:** Replaces random driver assignment with compatibility scoring that takes driver proximity and rating history into account.
-3. **🛡️ Real-Time SafeGuard Route Anomaly Monitor:** Runs continuous GPS telemetry checks during active trips to identify off-route deviations or mid-trip stalls.
-
----
-
-## 🌐 Responsive Web Application (`frontend/`)
-
-Built with **React 18**, **TypeScript**, **Tailwind CSS**, and **Leaflet Maps**:
-- **Rider View (`/rider`):** Where to? search with landmark presets, vehicle tier selector (Rapido Bike, Auto, Mini Cab, Sedan) with live fare computation, radar driver search animation, live driver car tracking with heading interpolation, fare breakdown & ratings.
-- **Driver View (`/driver`):** Online/Offline toggle, incoming ride request modal with 15-second countdown timer, turn-by-turn navigation view, and trip earnings tracking.
-- **Admin View (`/admin`):** Operations command center, live fleet heatmap, microservice health monitors (with latencies), and real-time ride database audit log.
+- **Rider Portal:** Preset landmark routing with live OSRM driving geometry (plus curved offline fallback), 4 vehicle tiers (*Bike, Auto, Go/Mini, Premier Sedan*), dynamic fare breakdown, matching radar, live driver approach route (`Driver → Pickup`) & active trip progress (`Pickup → Destination`), ride PIN, and checkout/rating.
+- **Captain Portal:** Online/Offline availability toggle, incoming ride alert with 15s countdown, pickup arrival + PIN verification, and 80% net earnings preview.
+- **Admin Ops Console:** Live fleet map, microservice health & latency monitor, Kafka stream status, and ride ledger audit table.
+- **Authentication:** Mobile OTP login (`123456` in demo mode) plus **1-Click Demo Fast Pass** for instant recruiter/interviewer testing even when backend containers are asleep or offline.
 
 ---
 
-## 🚀 Quick Start Guide
+## 📸 Screenshots & Runtime Proof
+
+<details>
+<summary>Click to view Docker, Kafka, MySQL, and API flow screenshots</summary>
+
+| Container Stack & Kafka Topics | Ride Lifecycle & Geospatial Matching |
+|---|---|
+| ![Docker Running](./screenshots/docker-running.png) | ![Nearby Drivers](./screenshots/nearby-drivers.png) |
+| ![Kafka Flow](./screenshots/kafka-flow.png) | ![Ride Accepted](./screenshots/ride-accepted.png) |
+| ![Kafka Topics](./screenshots/kafka-topics.png) | ![Ride Completed](./screenshots/ride-completed.png) |
+
+</details>
+
+---
+
+## 🚀 Quick Start (Local Development)
 
 ### Prerequisites
-- Docker & Docker Compose
-- Java 21 & Maven (optional for manual build)
-- Node.js 18+ & npm
+- **Docker & Docker Compose** (or **Java 21 + Maven 3.9+** for local service builds)
+- **Node.js 18+** & `npm`
 
-### 1. Launch All Backend Services with Docker
+### 1. Start the Backend Stack (9 Containers)
 ```bash
-# Clone the repository
-git clone https://github.com/your-username/UBER.git
-cd UBER
+git clone https://github.com/SathyaReddy515/Uber_Backend_Services_Project.git
+cd Uber_Backend_Services_Project
 
-# Create local secrets from the template and replace every value
+# Create environment config (edit secrets as needed; DEMO_OTP_ENABLED=true enables 123456)
 copy .env.example .env
 
-# Start all 5 microservices, Kafka, Redis, and MySQL
-docker compose up --build
+# Build and start MySQL, Redis, Zookeeper, Kafka + all 5 Spring Boot services
+docker compose up --build -d
 ```
 
-The Compose stack requires `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD`, and
-`JWT_SECRET` from `.env`; these values are intentionally not committed.
-Set `DEMO_OTP_ENABLED=true` only for local demonstrations. In normal mode,
-OTP delivery must be provided by the configured SMS integration.
-
-The frontend sends the JWT returned by auth-service with protected ride and
-payment requests. Backend failures are surfaced to the user rather than
-replaced with simulated rides, wallets, or payments.
-
-Database schemas are created by Flyway migrations on a fresh database. Each
-service has its own Flyway history table because the services currently share
-an isolated development database (`auth_db`, `ride_db`, and `payment_db`).
-The MySQL initialization script grants the application user access to these
-databases. The initialization script runs only when the MySQL volume is first
-created. If an existing database was created before this change, back it up
-and migrate it deliberately before deploying; do not delete production data
-to force migrations to run.
-
-Matching atomically reserves a driver in Redis for a short lease before
-publishing `ride.matched`. This prevents concurrent ride requests from being
-assigned to the same driver. Failed Kafka publication is retried and the
-ride-request consumer propagates failures so Kafka retry/DLQ handling can run.
-
-## Ride notifications
-
-The ride service exposes an authenticated Server-Sent Events stream:
-
-```text
-GET /api/v1/notifications/rides/{userId}
-```
-
-The frontend connects to this stream with the user's JWT and receives
-`RIDE_REQUESTED`, `RIDE_ACCEPTED`, `DRIVER_ARRIVING`, `RIDE_STARTED`,
-`RIDE_COMPLETED`, and `RIDE_CANCELLED` updates.
-
-SMS notifications use Twilio only when explicitly enabled. Set these values
-in `.env` for local testing:
-
-```env
-SMS_ENABLED=true
-TWILIO_ACCOUNT_SID=your-account-sid
-TWILIO_AUTH_TOKEN=your-auth-token
-TWILIO_FROM=your-twilio-number
-```
-
-When `SMS_ENABLED=false` (the default), the project remains fully usable with
-in-app SSE notifications and no SMS credentials. Payment gateway integration
-is intentionally deferred.
-
-### 2. Launch the Web Application
+### 2. Start the Frontend
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-Open **`http://localhost:5173`** in your browser.
+Open **`http://localhost:5173`** and click **Sign in** → choose **Rider / Captain / Admin** (or use **1-Click Demo Fast Pass**).
 
 ---
 
-## ☁️ 100% Free Cloud Deployment Architecture
+## ☁️ Production / Free-Tier Cloud Deployment
 
-- **Frontend:** Deployed to **Vercel** (permanent URL, auto-builds on Git push).
-- **Backend:** Deployed via Docker Compose to **Oracle Cloud Always Free** (2 permanent VMs, zero cost).
-- **Kafka & Redis:** Serverless instances hosted on **Upstash** (free tier).
-- **Database:** Hosted on **Supabase** or cloud MySQL.
+Pre-configured for zero-cost cloud hosting via **[`render.yaml`](./render.yaml)** and **[`frontend/vercel.json`](./frontend/vercel.json)**:
+- **Frontend:** **Vercel** (`frontend/` root directory, Vite build `dist/`, SPA rewrite rules).
+- **Backend:** **Render Free Tier** (Docker Blueprint deploying all 5 services with dynamic `$PORT` binding, `/actuator/health` checks, and `300m` heap tuning for 512 MB containers).
+- **Managed Backing Stores:** **TiDB Cloud / Aiven** (MySQL), **Upstash** (TLS Redis), and **Redpanda / Upstash** (SASL_SSL Kafka).
+
+See **[`DEPLOYMENT.md`](./DEPLOYMENT.md)** for full step-by-step cloud setup instructions.
 
 ---
 
 ## 👨‍💻 Author
 
-**Sathya Gurreddy**
-Backend & Distributed Systems Engineer
-Java | Spring Boot | Apache Kafka | Redis | Microservices
+**Sathya Vardhan Reddy Gurreddy**
+Backend & Full-Stack Engineer — Java • Spring Boot • Apache Kafka • Redis • Microservices • React/TypeScript

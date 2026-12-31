@@ -1,9 +1,13 @@
 # ── Server ────────────────────────────────────────────────────────────────────
 server:
-  port: 8083
+  port: ${PORT:8083}
 
 jwt:
   secret: ${JWT_SECRET}
+
+app:
+  cors:
+    allowed-origins: ${ALLOWED_ORIGINS:http://localhost:5173}
 
 # ── Application ───────────────────────────────────────────────────────────────
 spring:
@@ -12,7 +16,7 @@ spring:
 
   # ── MySQL ──────────────────────────────────────────────────────────────────
   datasource:
-    url: jdbc:mysql://${MYSQL_HOST:mysql}:${MYSQL_PORT:3306}/${MYSQL_DB:ride_db}?useSSL=false&allowPublicKeyRetrieval=true
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://${MYSQL_HOST:mysql}:${MYSQL_PORT:3306}/${MYSQL_DB:ride_db}?createDatabaseIfNotExist=true&useSSL=${MYSQL_SSL:false}&allowPublicKeyRetrieval=true}
     username: ${MYSQL_USER:root}
     password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -30,7 +34,7 @@ spring:
 
   # ── Kafka ──────────────────────────────────────────────────────────────────
   kafka:
-    bootstrap-servers: kafka:29092
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:kafka:29092}
 
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer

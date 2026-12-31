@@ -2,6 +2,12 @@ import React, { createContext, useContext, useState, useEffect, useRef } from 'r
 import { Ride, LocationPoint, VehicleOption, DriverInfo, RideStatus } from '../types';
 import { api, VEHICLE_OPTIONS, DEMO_DRIVERS, calculateHaversine } from '../services/api';
 import { useAuth } from './AuthContext';
+import {
+  LatLngPoint,
+  fetchRoadRoute,
+  generateCurvedRoute,
+  calculateBearing,
+} from '../utils/routing';
 
 interface RideContextType {
   pickup: LocationPoint;
@@ -9,13 +15,16 @@ interface RideContextType {
   selectedVehicle: VehicleOption;
   activeRide: Ride | null;
   matchedDriver: DriverInfo | null;
-  driverPosition: { lat: number; lng: number } | null;
+  driverPosition: LatLngPoint | null;
   driverHeading: number;
+  tripRoute: LatLngPoint[];
+  driverRoute: LatLngPoint[];
   etaSeconds: number;
   distanceKm: number;
   estimatedFare: number;
   isMatching: boolean;
   isCompleted: boolean;
+  isDemoFallback: boolean;
   aiSurgeMultiplier: number;
   aiSafetyAlert: string | null;
   setPickup: (p: LocationPoint) => void;
@@ -24,8 +33,9 @@ interface RideContextType {
   requestRide: () => Promise<void>;
   cancelRide: () => void;
   driverAcceptRide: () => void;
-  driverStartRide: () => void;
-  driverCompleteRide: () => void;
+  driverArriveAtPickup: () => void;
+  driverStartRide: () => Promise<void>;
+  driverCompleteRide: () => Promise<void>;
   resetRide: () => void;
   dismissSafetyAlert: () => void;
 }
@@ -50,36 +60,69 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [selectedVehicle, setSelectedVehicle] = useState<VehicleOption>(VEHICLE_OPTIONS[2]); // Mini Cab default
   const [activeRide, setActiveRide] = useState<Ride | null>(null);
   const [matchedDriver, setMatchedDriver] = useState<DriverInfo | null>(null);
-  const [driverPosition, setDriverPosition] = useState<{ lat: number; lng: number } | null>(null);
+  const [driverPosition, setDriverPosition] = useState<LatLngPoint | null>(null);
   const [driverHeading, setDriverHeading] = useState(0);
+  const [tripRoute, setTripRoute] = useState<LatLngPoint[]>(() =>
+    generateCurvedRoute(
+      { lat: 12.9716, lng: 77.5946 },
+      { lat: 12.9352, lng: 77.6245 }
+    )
+  );
+  const [driverRoute, setDriverRoute] = useState<LatLngPoint[]>([]);
   const [etaSeconds, setEtaSeconds] = useState(180);
   const [isMatching, setIsMatching] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
+  const [isDemoFallback, setIsDemoFallback] = useState(false);
 
   // AI PredictaRide States
   const [aiSurgeMultiplier, setAiSurgeMultiplier] = useState(1.15);
   const [aiSafetyAlert, setAiSafetyAlert] = useState<string | null>(null);
 
   const simulationRef = useRef<number | null>(null);
+  const routeIndexRef = useRef<number>(0);
 
+  // Keep Pickup -> Drop road route updated whenever pickup/drop change
+  useEffect(() => {
+    let cancelled = false;
+    setTripRoute(generateCurvedRoute(pickup, drop));
+    fetchRoadRoute(pickup, drop).then((route) => {
+      if (!cancelled) setTripRoute(route);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pickup.lat, pickup.lng, drop.lat, drop.lng]);
+
+  // Subscribe to SSE ride updates when backend is live
   useEffect(() => {
     if (!user?.id) return;
     const controller = new AbortController();
-    api.subscribeRideEvents(user.id, (event) => {
-      setActiveRide((current) => {
-        if (!current || current.id !== event.rideId) return current;
-        const validStatuses: RideStatus[] = [
-          'REQUESTED', 'MATCHING', 'ACCEPTED', 'DRIVER_ARRIVING',
-          'RIDE_STARTED', 'COMPLETED', 'CANCELLED',
-        ];
-        if (!validStatuses.includes(event.status as RideStatus)) return current;
-        return { ...current, status: event.status as RideStatus };
+    api
+      .subscribeRideEvents(
+        user.id,
+        (event) => {
+          setActiveRide((current) => {
+            if (!current || current.id !== event.rideId) return current;
+            const validStatuses: RideStatus[] = [
+              'REQUESTED',
+              'MATCHING',
+              'ACCEPTED',
+              'DRIVER_ARRIVING',
+              'RIDE_STARTED',
+              'COMPLETED',
+              'CANCELLED',
+            ];
+            if (!validStatuses.includes(event.status as RideStatus)) return current;
+            return { ...current, status: event.status as RideStatus };
+          });
+        },
+        controller.signal
+      )
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          console.warn('Ride notification stream unavailable', error);
+        }
       });
-    }, controller.signal).catch((error) => {
-      if (!controller.signal.aborted) {
-        console.warn('Ride notification stream unavailable', error);
-      }
-    });
     return () => controller.abort();
   }, [user?.id]);
 
@@ -97,101 +140,178 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => clearInterval(timer);
   }, []);
 
-  const requestRide = async () => {
-    setIsMatching(true);
-    setIsCompleted(false);
-
-    const riderId = user?.id || 'demo-rider-1';
-    const newRide = await api.requestRide({
-      riderId,
-      riderPhone: user?.phone,
-      pickupLatitude: pickup.lat,
-      pickupLongitude: pickup.lng,
-      pickupAddress: pickup.address,
-      dropLatitude: drop.lat,
-      dropLongitude: drop.lng,
-      dropAddress: drop.address,
-      vehicleType: selectedVehicle.id,
-    });
-
-    setActiveRide(newRide);
-
-    // Realistic driver matching animation delay
-    setTimeout(() => {
-      const driver = { ...DEMO_DRIVERS[0] };
-      setMatchedDriver(driver);
-      setDriverPosition({ lat: driver.lat, lng: driver.lng });
-      setActiveRide((prev) => (prev ? { ...prev, status: 'ACCEPTED', driverId: driver.id } : null));
-      setIsMatching(false);
-      setEtaSeconds(180); // 3 minutes ETA
-    }, 3200);
-  };
-
-  // Driver movement simulation loop
+  // Build driver active leg route whenever ride phase transitions
   useEffect(() => {
-    if (!activeRide || !matchedDriver || !driverPosition) return;
+    if (!activeRide || !driverPosition) {
+      setDriverRoute([]);
+      return;
+    }
+
+    let cancelled = false;
 
     if (activeRide.status === 'ACCEPTED' || activeRide.status === 'DRIVER_ARRIVING') {
-      // Move driver towards pickup
-      const target = pickup;
-      const step = 0.0003;
-      const dLat = target.lat - driverPosition.lat;
-      const dLng = target.lng - driverPosition.lng;
-      const dist = Math.sqrt(dLat * dLat + dLng * dLng);
-
-      if (dist > 0.0005) {
-        simulationRef.current = window.setTimeout(() => {
-          const newLat = driverPosition.lat + (dLat / dist) * step;
-          const newLng = driverPosition.lng + (dLng / dist) * step;
-          const heading = (Math.atan2(dLng, dLat) * 180) / Math.PI;
-          setDriverPosition({ lat: newLat, lng: newLng });
-          setDriverHeading(heading);
-          setEtaSeconds((prev) => Math.max(15, prev - 4));
-        }, 1200);
-      } else {
-        setActiveRide((prev) => (prev ? { ...prev, status: 'DRIVER_ARRIVING' } : null));
-      }
+      routeIndexRef.current = 0;
+      setDriverRoute(generateCurvedRoute(driverPosition, pickup));
+      fetchRoadRoute(driverPosition, pickup).then((route) => {
+        if (!cancelled) {
+          routeIndexRef.current = 0;
+          setDriverRoute(route);
+        }
+      });
     } else if (activeRide.status === 'RIDE_STARTED') {
-      // Move driver towards drop destination
-      const target = drop;
-      const step = 0.0004;
-      const dLat = target.lat - driverPosition.lat;
-      const dLng = target.lng - driverPosition.lng;
-      const dist = Math.sqrt(dLat * dLat + dLng * dLng);
+      routeIndexRef.current = 0;
+      // Start exactly from pickup -> drop route if driver is at pickup
+      setDriverRoute(tripRoute.length >= 2 ? tripRoute : generateCurvedRoute(pickup, drop));
+      fetchRoadRoute(pickup, drop).then((route) => {
+        if (!cancelled) {
+          routeIndexRef.current = 0;
+          setDriverRoute(route);
+        }
+      });
+    } else {
+      setDriverRoute([]);
+    }
 
-      if (dist > 0.0005) {
-        simulationRef.current = window.setTimeout(() => {
-          const newLat = driverPosition.lat + (dLat / dist) * step;
-          const newLng = driverPosition.lng + (dLng / dist) * step;
-          const heading = (Math.atan2(dLng, dLat) * 180) / Math.PI;
-          setDriverPosition({ lat: newLat, lng: newLng });
-          setDriverHeading(heading);
-          setEtaSeconds((prev) => Math.max(10, prev - 3));
-        }, 1000);
-      } else {
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRide?.status, pickup.lat, pickup.lng, drop.lat, drop.lng]);
+
+  // Smooth waypoint-following simulation along the visible route
+  useEffect(() => {
+    if (!activeRide || !matchedDriver || driverRoute.length < 2) return;
+
+    const isToPickup = activeRide.status === 'ACCEPTED';
+    const isToDrop = activeRide.status === 'RIDE_STARTED';
+    if (!isToPickup && !isToDrop) return;
+
+    const tickMs = isToPickup ? 900 : 850;
+    simulationRef.current = window.setTimeout(() => {
+      const nextIdx = routeIndexRef.current + 1;
+
+      if (nextIdx < driverRoute.length) {
+        const prevPt = driverRoute[routeIndexRef.current];
+        const nextPt = driverRoute[nextIdx];
+        routeIndexRef.current = nextIdx;
+        setDriverPosition(nextPt);
+        setDriverHeading(calculateBearing(prevPt, nextPt));
+
+        const remainingRatio = Math.max(0, (driverRoute.length - 1 - nextIdx) / (driverRoute.length - 1));
+        const totalEst = isToPickup ? 180 : Math.max(60, Math.round(distanceKm * 2.5 * 60));
+        setEtaSeconds(Math.max(5, Math.round(totalEst * remainingRatio)));
+      } else if (isToPickup) {
+        setDriverPosition({ lat: pickup.lat, lng: pickup.lng });
+        setEtaSeconds(0);
+        setActiveRide((prev) => (prev ? { ...prev, status: 'DRIVER_ARRIVING' } : null));
+      } else if (isToDrop) {
+        setDriverPosition({ lat: drop.lat, lng: drop.lng });
+        setEtaSeconds(0);
         driverCompleteRide();
       }
-    }
+    }, tickMs);
 
     return () => {
       if (simulationRef.current) clearTimeout(simulationRef.current);
     };
-  }, [activeRide?.status, driverPosition]);
+  }, [activeRide?.status, driverPosition, driverRoute]);
+
+  const requestRide = async () => {
+    setIsMatching(true);
+    setIsCompleted(false);
+    setIsDemoFallback(false);
+
+    const riderId = user?.id || 'demo-rider-1';
+    let createdRide: Ride;
+
+    try {
+      createdRide = await api.requestRide({
+        riderId,
+        riderPhone: user?.phone,
+        pickupLatitude: pickup.lat,
+        pickupLongitude: pickup.lng,
+        pickupAddress: pickup.address,
+        dropLatitude: drop.lat,
+        dropLongitude: drop.lng,
+        dropAddress: drop.address,
+        vehicleType: selectedVehicle.id,
+      });
+    } catch {
+      // Graceful fallback when backend microservices are offline
+      setIsDemoFallback(true);
+      createdRide = {
+        id: `demo-ride-${Date.now()}`,
+        riderId,
+        pickupLatitude: pickup.lat,
+        pickupLongitude: pickup.lng,
+        pickupAddress: pickup.address,
+        dropLatitude: drop.lat,
+        dropLongitude: drop.lng,
+        dropAddress: drop.address,
+        status: 'MATCHING',
+        estimatedFare,
+        vehicleType: selectedVehicle.id,
+        createdAt: new Date().toISOString(),
+      };
+    }
+
+    setActiveRide(createdRide);
+
+    // Realistic driver matching transition
+    setTimeout(() => {
+      const driver = { ...DEMO_DRIVERS[0] };
+      routeIndexRef.current = 0;
+      setMatchedDriver(driver);
+      setDriverPosition({ lat: driver.lat, lng: driver.lng });
+      setActiveRide((prev) =>
+        prev && prev.status !== 'CANCELLED'
+          ? { ...prev, status: 'ACCEPTED', driverId: driver.id }
+          : prev
+      );
+      setIsMatching(false);
+      setEtaSeconds(180);
+    }, 2800);
+  };
 
   const driverAcceptRide = () => {
     const driver = { ...DEMO_DRIVERS[0] };
+    routeIndexRef.current = 0;
     setMatchedDriver(driver);
     setDriverPosition({ lat: driver.lat, lng: driver.lng });
     setActiveRide((prev) => (prev ? { ...prev, status: 'ACCEPTED', driverId: driver.id } : null));
     setIsMatching(false);
   };
 
-  const driverStartRide = () => {
-    setActiveRide((prev) => (prev ? { ...prev, status: 'RIDE_STARTED' } : null));
-    setEtaSeconds(Math.round(distanceKm * 2.5 * 60)); // ETA based on distance
+  const driverArriveAtPickup = () => {
+    setDriverPosition({ lat: pickup.lat, lng: pickup.lng });
+    setEtaSeconds(0);
+    setActiveRide((prev) => (prev ? { ...prev, status: 'DRIVER_ARRIVING' } : null));
   };
 
-  const driverCompleteRide = () => {
+  const driverStartRide = async () => {
+    routeIndexRef.current = 0;
+    setDriverPosition({ lat: pickup.lat, lng: pickup.lng });
+    setEtaSeconds(Math.max(60, Math.round(distanceKm * 2.5 * 60)));
+
+    if (activeRide && !activeRide.id.startsWith('demo-')) {
+      try {
+        await api.startRide(activeRide.id);
+      } catch {
+        // Proceed in local UI state if backend transition rejects/offline
+      }
+    }
+
+    setActiveRide((prev) => (prev ? { ...prev, status: 'RIDE_STARTED' } : null));
+  };
+
+  const driverCompleteRide = async () => {
+    if (activeRide && !activeRide.id.startsWith('demo-')) {
+      try {
+        await api.completeRide(activeRide.id);
+      } catch {
+        // Proceed cleanly in UI state
+      }
+    }
+
     setActiveRide((prev) =>
       prev ? { ...prev, status: 'COMPLETED', actualFare: estimatedFare } : null
     );
@@ -199,18 +319,23 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const cancelRide = () => {
-    setActiveRide((prev) => (prev ? { ...prev, status: 'CANCELLED' } : null));
-    setIsMatching(false);
-    setMatchedDriver(null);
-    setDriverPosition(null);
-  };
-
-  const resetRide = () => {
+    if (simulationRef.current) clearTimeout(simulationRef.current);
     setActiveRide(null);
     setIsMatching(false);
     setIsCompleted(false);
     setMatchedDriver(null);
     setDriverPosition(null);
+    setDriverRoute([]);
+  };
+
+  const resetRide = () => {
+    if (simulationRef.current) clearTimeout(simulationRef.current);
+    setActiveRide(null);
+    setIsMatching(false);
+    setIsCompleted(false);
+    setMatchedDriver(null);
+    setDriverPosition(null);
+    setDriverRoute([]);
   };
 
   return (
@@ -223,11 +348,14 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
         matchedDriver,
         driverPosition,
         driverHeading,
+        tripRoute,
+        driverRoute,
         etaSeconds,
         distanceKm,
         estimatedFare,
         isMatching,
         isCompleted,
+        isDemoFallback,
         aiSurgeMultiplier,
         aiSafetyAlert,
         setPickup,
@@ -236,6 +364,7 @@ export const RideProvider: React.FC<{ children: React.ReactNode }> = ({ children
         requestRide,
         cancelRide,
         driverAcceptRide,
+        driverArriveAtPickup,
         driverStartRide,
         driverCompleteRide,
         resetRide,

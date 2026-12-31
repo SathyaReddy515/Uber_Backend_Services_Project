@@ -1,6 +1,21 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useCallback } from 'react';
 import { useRide } from '../context/RideContext';
 import L from 'leaflet';
+import { LocateFixed, Navigation, Clock } from 'lucide-react';
+import { LatLngPoint } from '../utils/routing';
+
+function findClosestPointIndex(route: LatLngPoint[], pos: LatLngPoint): number {
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < route.length; i++) {
+    const d = Math.hypot(route[i].lat - pos.lat, route[i].lng - pos.lng);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
 
 export const LiveMap: React.FC = () => {
   const {
@@ -8,6 +23,10 @@ export const LiveMap: React.FC = () => {
     drop,
     driverPosition,
     driverHeading,
+    tripRoute,
+    driverRoute,
+    etaSeconds,
+    distanceKm,
     isMatching,
     activeRide,
   } = useRide();
@@ -18,8 +37,36 @@ export const LiveMap: React.FC = () => {
   const pickupMarkerRef = useRef<L.Marker | null>(null);
   const dropMarkerRef = useRef<L.Marker | null>(null);
   const driverMarkerRef = useRef<L.Marker | null>(null);
-  const polylineRef = useRef<L.Polyline | null>(null);
+
+  // Route layers
+  const tripGlowRef = useRef<L.Polyline | null>(null);
+  const tripLineRef = useRef<L.Polyline | null>(null);
+  const activeGlowRef = useRef<L.Polyline | null>(null);
+  const activeLineRef = useRef<L.Polyline | null>(null);
+  const traveledLineRef = useRef<L.Polyline | null>(null);
   const radarCircleRef = useRef<L.Circle | null>(null);
+
+  const fitActiveBounds = useCallback(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    const points: [number, number][] = [
+      [pickup.lat, pickup.lng],
+      [drop.lat, drop.lng],
+    ];
+
+    if (
+      driverPosition &&
+      (activeRide?.status === 'ACCEPTED' ||
+        activeRide?.status === 'DRIVER_ARRIVING' ||
+        activeRide?.status === 'RIDE_STARTED')
+    ) {
+      points.push([driverPosition.lat, driverPosition.lng]);
+    }
+
+    const bounds = L.latLngBounds(points);
+    map.fitBounds(bounds, { padding: [64, 64], maxZoom: 15, animate: true });
+  }, [pickup.lat, pickup.lng, drop.lat, drop.lng, driverPosition, activeRide?.status]);
 
   // Initialize Map
   useEffect(() => {
@@ -34,29 +81,34 @@ export const LiveMap: React.FC = () => {
     const googleMapsKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
     const mapboxToken = import.meta.env.VITE_MAPBOX_TOKEN;
 
-    // Stadia Maps AlidadeSmoothDark — FREE, no API key, beautiful dark theme, zero watermarks
-    // Falls back through Google → Mapbox → OpenStreetMap
     let tileUrl = 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png';
-    let attribution = '&copy; <a href="https://stadiamaps.com/">Stadia Maps</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+    let attribution =
+      '&copy; <a href="https://stadiamaps.com/">Stadia Maps</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
     let subdomains: string | string[] = '';
 
     if (googleMapsKey && googleMapsKey.trim().length > 0) {
-      // Official Google Maps Standard Road tiles
       tileUrl = `https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&key=${googleMapsKey.trim()}`;
       attribution = '&copy; Google Maps';
       subdomains = '0123';
     } else if (mapboxToken && mapboxToken.trim().length > 0) {
-      // Mapbox Dark-v11 tiles
       tileUrl = `https://api.mapbox.com/styles/v1/mapbox/dark-v11/tiles/{z}/{x}/{y}?access_token=${mapboxToken.trim()}`;
       attribution = '&copy; Mapbox &copy; OpenStreetMap';
       subdomains = 'abcd';
     }
 
-    L.tileLayer(tileUrl, {
+    const layer = L.tileLayer(tileUrl, {
       maxZoom: 20,
       attribution,
       subdomains,
     }).addTo(map);
+
+    // Seamless fallback to OpenStreetMap if Stadia blocks an undeclared domain
+    let fallbackApplied = false;
+    layer.on('tileerror', () => {
+      if (fallbackApplied || googleMapsKey || mapboxToken) return;
+      fallbackApplied = true;
+      layer.setUrl('https://tile.openstreetmap.org/{z}/{x}/{y}.png');
+    });
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
@@ -68,17 +120,17 @@ export const LiveMap: React.FC = () => {
     };
   }, []);
 
-  // Update Pickup & Drop Markers & Polyline
+  // Update Pickup & Drop Markers + Start-to-End Trip Route
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
 
-    // Pickup Marker (Green Dot)
+    // Pickup Marker (Emerald Start Pin)
     const pickupHtml = `
       <div class="relative flex items-center justify-center">
         <div class="w-5 h-5 bg-emerald-500 rounded-full border-2 border-white shadow-xl animate-pulse"></div>
-        <div class="absolute -bottom-6 bg-black/80 text-emerald-400 font-bold text-[10px] px-1.5 py-0.5 rounded shadow whitespace-nowrap">
-          Pickup
+        <div class="absolute -bottom-6 bg-zinc-950/90 border border-emerald-500/40 text-emerald-400 font-bold text-[10px] px-2 py-0.5 rounded-md shadow whitespace-nowrap">
+          Start • Pickup
         </div>
       </div>
     `;
@@ -95,12 +147,12 @@ export const LiveMap: React.FC = () => {
       pickupMarkerRef.current = L.marker([pickup.lat, pickup.lng], { icon: pickupIcon }).addTo(map);
     }
 
-    // Drop Marker (Red Dot)
+    // Drop Marker (Red Destination Pin)
     const dropHtml = `
       <div class="relative flex items-center justify-center">
         <div class="w-5 h-5 bg-red-500 rounded-full border-2 border-white shadow-xl"></div>
-        <div class="absolute -bottom-6 bg-black/80 text-red-400 font-bold text-[10px] px-1.5 py-0.5 rounded shadow whitespace-nowrap">
-          Drop
+        <div class="absolute -bottom-6 bg-zinc-950/90 border border-red-500/40 text-red-400 font-bold text-[10px] px-2 py-0.5 rounded-md shadow whitespace-nowrap">
+          End • Drop
         </div>
       </div>
     `;
@@ -117,30 +169,150 @@ export const LiveMap: React.FC = () => {
       dropMarkerRef.current = L.marker([drop.lat, drop.lng], { icon: dropIcon }).addTo(map);
     }
 
-    // Polyline Route
-    const latlngs: [number, number][] = [
-      [pickup.lat, pickup.lng],
-      [drop.lat, drop.lng],
-    ];
+    // Start-to-End Trip Route (Pickup -> Drop)
+    const baseLatLngs: [number, number][] =
+      tripRoute.length >= 2
+        ? tripRoute.map((p) => [p.lat, p.lng])
+        : [
+            [pickup.lat, pickup.lng],
+            [drop.lat, drop.lng],
+          ];
 
-    if (polylineRef.current) {
-      polylineRef.current.setLatLngs(latlngs);
+    const isDriverComingToPickup =
+      activeRide?.status === 'ACCEPTED' || activeRide?.status === 'DRIVER_ARRIVING';
+    const isRideInProgress = activeRide?.status === 'RIDE_STARTED';
+
+    if (tripGlowRef.current) {
+      tripGlowRef.current.setLatLngs(baseLatLngs);
+      tripGlowRef.current.setStyle({ opacity: isRideInProgress ? 0.1 : 0.22 });
     } else {
-      polylineRef.current = L.polyline(latlngs, {
-        color: '#276EF1',
-        weight: 4,
-        opacity: 0.8,
-        dashArray: '8, 8',
+      tripGlowRef.current = L.polyline(baseLatLngs, {
+        color: '#3B82F6',
+        weight: 9,
+        opacity: 0.22,
+        lineCap: 'round',
+        lineJoin: 'round',
       }).addTo(map);
     }
 
-    // Auto-fit bounds
-    const bounds = L.latLngBounds([
-      [pickup.lat, pickup.lng],
-      [drop.lat, drop.lng],
-    ]);
-    map.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
-  }, [pickup.lat, pickup.lng, drop.lat, drop.lng]);
+    if (tripLineRef.current) {
+      tripLineRef.current.setLatLngs(baseLatLngs);
+      tripLineRef.current.setStyle({
+        opacity: isDriverComingToPickup ? 0.5 : isRideInProgress ? 0.25 : 0.9,
+        dashArray: isDriverComingToPickup || isRideInProgress ? '8, 8' : undefined,
+      });
+    } else {
+      tripLineRef.current = L.polyline(baseLatLngs, {
+        color: '#3B82F6',
+        weight: 4,
+        opacity: 0.9,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(map);
+    }
+  }, [pickup.lat, pickup.lng, drop.lat, drop.lng, tripRoute, activeRide?.status]);
+
+  // Fit bounds when pickup/drop or ride status changes
+  useEffect(() => {
+    fitActiveBounds();
+  }, [pickup.lat, pickup.lng, drop.lat, drop.lng, activeRide?.status]);
+
+  // Live Active Driver Route (Driver -> Pickup when arriving, Driver -> Drop + Traveled path when riding)
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    const clearActiveRoutes = () => {
+      activeGlowRef.current?.remove();
+      activeGlowRef.current = null;
+      activeLineRef.current?.remove();
+      activeLineRef.current = null;
+      traveledLineRef.current?.remove();
+      traveledLineRef.current = null;
+    };
+
+    if (
+      !driverPosition ||
+      !activeRide ||
+      (activeRide.status !== 'ACCEPTED' &&
+        activeRide.status !== 'DRIVER_ARRIVING' &&
+        activeRide.status !== 'RIDE_STARTED')
+    ) {
+      clearActiveRoutes();
+      return;
+    }
+
+    const isToPickup =
+      activeRide.status === 'ACCEPTED' || activeRide.status === 'DRIVER_ARRIVING';
+
+    const sourceRoute =
+      driverRoute.length >= 2
+        ? driverRoute
+        : isToPickup
+        ? [driverPosition, pickup]
+        : [driverPosition, drop];
+
+    const closestIdx = findClosestPointIndex(sourceRoute, driverPosition);
+    const remainingPts: [number, number][] = [
+      [driverPosition.lat, driverPosition.lng],
+      ...sourceRoute.slice(closestIdx + 1).map((p) => [p.lat, p.lng] as [number, number]),
+    ];
+
+    if (remainingPts.length < 2) {
+      const target = isToPickup ? pickup : drop;
+      remainingPts.push([target.lat, target.lng]);
+    }
+
+    const activeColor = isToPickup ? '#10B981' : '#38BDF8';
+
+    if (activeGlowRef.current) {
+      activeGlowRef.current.setLatLngs(remainingPts);
+      activeGlowRef.current.setStyle({ color: activeColor });
+    } else {
+      activeGlowRef.current = L.polyline(remainingPts, {
+        color: activeColor,
+        weight: 10,
+        opacity: 0.25,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(map);
+    }
+
+    if (activeLineRef.current) {
+      activeLineRef.current.setLatLngs(remainingPts);
+      activeLineRef.current.setStyle({ color: activeColor });
+    } else {
+      activeLineRef.current = L.polyline(remainingPts, {
+        color: activeColor,
+        weight: 4.5,
+        opacity: 0.95,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(map);
+    }
+
+    // Show traveled trail behind driver during active trip
+    if (!isToPickup && closestIdx > 0) {
+      const traveledPts: [number, number][] = [
+        ...sourceRoute.slice(0, closestIdx + 1).map((p) => [p.lat, p.lng] as [number, number]),
+        [driverPosition.lat, driverPosition.lng],
+      ];
+      if (traveledLineRef.current) {
+        traveledLineRef.current.setLatLngs(traveledPts);
+      } else {
+        traveledLineRef.current = L.polyline(traveledPts, {
+          color: '#10B981',
+          weight: 4,
+          opacity: 0.55,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }).addTo(map);
+      }
+    } else {
+      traveledLineRef.current?.remove();
+      traveledLineRef.current = null;
+    }
+  }, [driverPosition, driverRoute, activeRide?.status, pickup, drop]);
 
   // Radar Animation during Matching
   useEffect(() => {
@@ -156,6 +328,8 @@ export const LiveMap: React.FC = () => {
           fillOpacity: 0.15,
           weight: 1.5,
         }).addTo(map);
+      } else {
+        radarCircleRef.current.setLatLng([pickup.lat, pickup.lng]);
       }
     } else {
       if (radarCircleRef.current) {
@@ -170,7 +344,12 @@ export const LiveMap: React.FC = () => {
     const map = mapInstanceRef.current;
     if (!map) return;
 
-    if (driverPosition && (activeRide?.status === 'ACCEPTED' || activeRide?.status === 'DRIVER_ARRIVING' || activeRide?.status === 'RIDE_STARTED')) {
+    if (
+      driverPosition &&
+      (activeRide?.status === 'ACCEPTED' ||
+        activeRide?.status === 'DRIVER_ARRIVING' ||
+        activeRide?.status === 'RIDE_STARTED')
+    ) {
       const carHtml = `
         <div style="transform: rotate(${driverHeading}deg); transition: transform 0.5s ease;" class="relative flex items-center justify-center">
           <div class="w-10 h-10 bg-black text-white rounded-full flex items-center justify-center border-2 border-emerald-400 shadow-2xl">
@@ -204,9 +383,81 @@ export const LiveMap: React.FC = () => {
     }
   }, [driverPosition, driverHeading, activeRide?.status]);
 
+  const formatEta = (sec: number) => {
+    const mins = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${mins}m ${s < 10 ? '0' : ''}${s}s`;
+  };
+
+  const routeStatusLabel = isMatching
+    ? 'Scanning nearby drivers...'
+    : activeRide?.status === 'ACCEPTED'
+    ? 'Captain → Pickup Route'
+    : activeRide?.status === 'DRIVER_ARRIVING'
+    ? 'Captain Arrived at Pickup'
+    : activeRide?.status === 'RIDE_STARTED'
+    ? 'Live Trip Route → Destination'
+    : activeRide?.status === 'COMPLETED'
+    ? 'Arrived at Destination'
+    : `${pickup.address.split(' ')[0]} → ${drop.address.split(' ')[0]}`;
+
   return (
-    <div className="relative w-full h-full min-h-[400px] lg:min-h-full rounded-2xl overflow-hidden border border-white/10 shadow-2xl">
+    <div className="relative w-full h-full min-h-[420px] lg:min-h-full rounded-2xl overflow-hidden border border-white/10 shadow-2xl">
       <div ref={mapContainerRef} className="w-full h-full min-h-[420px]" />
+
+      {/* Top Route HUD Overlay */}
+      <div className="pointer-events-none absolute top-3 left-3 right-3 z-[400] flex items-start justify-between gap-2">
+        <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl bg-zinc-950/90 backdrop-blur-md border border-white/15 px-3.5 py-2 shadow-xl">
+          <Navigation
+            className={`w-4 h-4 shrink-0 ${
+              activeRide?.status === 'ACCEPTED' || activeRide?.status === 'DRIVER_ARRIVING'
+                ? 'text-emerald-400'
+                : 'text-sky-400'
+            }`}
+          />
+          <div className="text-xs">
+            <div className="font-bold text-white leading-tight">{routeStatusLabel}</div>
+            <div className="text-[11px] text-zinc-400 flex items-center gap-2 font-mono mt-0.5">
+              <span>{distanceKm} km trip</span>
+              {activeRide &&
+                activeRide.status !== 'COMPLETED' &&
+                activeRide.status !== 'CANCELLED' &&
+                !isMatching && (
+                  <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                    <Clock className="w-3 h-3" /> {formatEta(etaSeconds)}
+                  </span>
+                )}
+            </div>
+          </div>
+        </div>
+
+        <button
+          onClick={fitActiveBounds}
+          title="Recenter full route"
+          className="pointer-events-auto flex items-center gap-1.5 rounded-xl bg-zinc-950/90 hover:bg-zinc-900 backdrop-blur-md border border-white/15 px-3 py-2 text-xs font-semibold text-zinc-200 shadow-xl transition"
+        >
+          <LocateFixed className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="hidden sm:inline">Fit Route</span>
+        </button>
+      </div>
+
+      {/* Bottom-left Route Legend */}
+      <div className="pointer-events-none absolute bottom-3 left-3 z-[400] flex flex-wrap items-center gap-2 rounded-xl bg-zinc-950/85 backdrop-blur-md border border-white/10 px-3 py-1.5 text-[10px] text-zinc-300 font-mono">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Pickup
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-red-500 inline-block" /> Drop
+        </span>
+        {(activeRide?.status === 'ACCEPTED' || activeRide?.status === 'DRIVER_ARRIVING') && (
+          <span className="inline-flex items-center gap-1.5 text-emerald-400">
+            <span className="w-3 h-0.5 bg-emerald-400 inline-block" /> Driver Route
+          </span>
+        )}
+        <span className="inline-flex items-center gap-1.5 text-sky-400">
+          <span className="w-3 h-0.5 bg-sky-400 inline-block" /> Trip Route
+        </span>
+      </div>
     </div>
   );
 };
